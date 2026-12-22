@@ -35,6 +35,7 @@ import {
 import { minimumForDate, monthDates, operates, weekday } from "./engine/calendar";
 import { affectedDatesForLeave } from "./engine/repair";
 import type { RosterDiff } from "./engine/repair";
+import { rosterCsv } from "./engine/csv";
 import { validateRoster } from "./engine/validate";
 import type {
   BackupRecommendation,
@@ -1180,6 +1181,33 @@ function RosterPage({
           </p>
         </div>
         <div className="toolbar">
+          {roster?.rosterId && input && (
+            <button type="button" className="button" onClick={() => {
+              const csv = rosterCsv({
+                entries: roster.entries,
+                employees: input.employees,
+                processes: input.processes.map((process) => ({
+                  id: process.id,
+                  brandName: process.brandName,
+                  processName: process.processName,
+                })),
+                pods: master.pods
+                  .filter((pod): pod is MasterRow & { id: string; name: string } =>
+                    typeof pod.id === "string" && typeof pod.name === "string",
+                  )
+                  .map((pod) => ({ id: pod.id, name: pod.name })),
+              });
+              const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = `roster-${month}.csv`;
+              link.click();
+              URL.revokeObjectURL(url);
+            }}>
+              Export CSV
+            </button>
+          )}
           {role === "manager" && (
             <button type="button" className="button" onClick={() => void onGenerate()} disabled={busy === "generate" || roster?.status === "published"}>
               <RefreshCw size={14} className={busy === "generate" ? "animate-spin" : ""} />

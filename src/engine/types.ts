@@ -11,6 +11,7 @@ export type ConflictSeverity = "hard" | "warning";
 export interface Employee {
   id: string;
   name: string;
+  email?: string;
   podId: string;
   preferredWeeklyOff: Weekday;
   maxConsecutiveDays: number;

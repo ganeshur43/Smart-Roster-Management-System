@@ -69,7 +69,7 @@ self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
         employees: request.input.employees,
         assignments: request.input.assignments,
         leaves: request.input.leaves,
-        entries: request.entries.filter((entry) => entry.date === request.date),
+        entries: request.entries,
         sundayWorkCounts,
       }),
     });

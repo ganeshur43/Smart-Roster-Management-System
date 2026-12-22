@@ -13,6 +13,7 @@ import {
   rosterEntries,
   rosterEntryProcesses,
   rosters,
+  users,
   weekdayMinimums,
 } from "../src/db/schema";
 import { monthDates } from "../src/engine/calendar";
@@ -220,6 +221,8 @@ export async function loadMasterData(env: WorkerEnv) {
     assignmentRows,
     leaveRows,
     holidayRows,
+    userRows,
+    weekdayMinimumRows,
   ] = await Promise.all([
     db.select().from(pods),
     db.select().from(employees),
@@ -229,6 +232,8 @@ export async function loadMasterData(env: WorkerEnv) {
     db.select().from(assignments),
     db.select().from(leaves),
     db.select().from(holidays),
+    db.select().from(users),
+    db.select().from(weekdayMinimums),
   ]);
   return {
     pods: podRows,
@@ -239,5 +244,7 @@ export async function loadMasterData(env: WorkerEnv) {
     assignments: assignmentRows,
     leaves: leaveRows,
     holidays: holidayRows,
+    users: userRows,
+    weekdayMinimums: weekdayMinimumRows,
   };
 }

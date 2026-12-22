@@ -16,7 +16,7 @@ export function rankBackups(input: {
   assignments: Assignment[];
   leaves: Leave[];
   entries: RosterEntry[];
-  SundayWorkCounts?: Record<string, number>;
+  sundayWorkCounts?: Record<string, number>;
 }): BackupRecommendation[] {
   const { date, process, employees, assignments, leaves, entries } = input;
   return assignments
@@ -83,7 +83,7 @@ export function rankBackups(input: {
       if (ruleBreaks.length === 0) {
         reasons.push("No hard scheduling rule is broken.");
       }
-      const fairnessScore = input.SundayWorkCounts?.[employee.id] ?? 0;
+      const fairnessScore = input.sundayWorkCounts?.[employee.id] ?? 0;
       if (fairnessScore <= 1) reasons.push("Sunday workload is relatively fair.");
       return {
         employeeId: employee.id,

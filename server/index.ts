@@ -6,6 +6,7 @@ import { z } from "zod";
 import { validateRoster } from "../src/engine/validate";
 import { users } from "../src/db/schema";
 import { clearSession, establishSession, passwordMatches, requireRoles, requireSession } from "./auth";
+import { registerMasterRoutes } from "./master";
 import { getDatabase, loadMasterData, loadRosterInput } from "./repository";
 import type { RosterEntry } from "../src/engine/types";
 import type { AppVariables, WorkerEnv } from "./types";
@@ -512,6 +513,7 @@ app.post(
 );
 
 app.get("/api/master", async (c) => c.json(await loadMasterData(c.env)));
+registerMasterRoutes(app);
 
 app.onError((error, c) => {
   if (error instanceof HTTPException) {

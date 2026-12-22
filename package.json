@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:worker": "wrangler dev --local",
     "typecheck": "tsc -b && tsc -p tsconfig.worker.json",
     "test": "vitest run",
     "build": "tsc -b && vite build",

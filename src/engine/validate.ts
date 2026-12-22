@@ -10,6 +10,7 @@ import type {
   Assignment,
   BrandProcess,
   Conflict,
+  ConflictCode,
   Employee,
   Leave,
   RosterEntry,
@@ -28,6 +29,7 @@ export interface ValidationInput {
 
 function makeConflict(
   severity: Conflict["severity"],
+  code: ConflictCode,
   date: string,
   reason: string,
   suggestedFix: string,
@@ -36,6 +38,7 @@ function makeConflict(
 ): Conflict {
   return {
     severity,
+    code,
     date,
     brandId: process?.brandId ?? null,
     brand: process?.brandName ?? null,
@@ -62,6 +65,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
       conflicts.push(
         makeConflict(
           "hard",
+          "duplicate_entry",
           entry.date,
           `Duplicate roster entry for employee ${entry.employeeId}.`,
           "Keep one roster entry for this employee and date.",
@@ -70,11 +74,31 @@ export function validateRoster(input: ValidationInput): Conflict[] {
       );
     }
     byEmployeeDate.set(key, entry);
+    const onApprovedLeave = leaves.some(
+      (leave) =>
+        leave.employeeId === entry.employeeId &&
+        leave.status === "approved" &&
+        leave.startDate <= entry.date &&
+        leave.endDate >= entry.date,
+    );
     const employee = employeeById.get(entry.employeeId);
     if (!employee) {
+      if (entry.status === "work" && onApprovedLeave) {
+        conflicts.push(
+          makeConflict(
+            "hard",
+            "approved_leave",
+            entry.date,
+            `Employee ${entry.employeeId} is working during approved leave.`,
+            "Keep approved leave immutable and assign an eligible backup.",
+            undefined,
+          ),
+        );
+      }
       conflicts.push(
         makeConflict(
           "hard",
+          "unknown_employee",
           entry.date,
           `Roster entry references unknown employee ${entry.employeeId}.`,
           "Restore the employee record or remove the invalid entry.",
@@ -82,10 +106,23 @@ export function validateRoster(input: ValidationInput): Conflict[] {
       );
       continue;
     }
+    if (!employee.active && entry.status === "work") {
+      conflicts.push(
+        makeConflict(
+          "hard",
+          "inactive_employee",
+          entry.date,
+          `${employee.name} is inactive but has a working roster entry.`,
+          "Reassign coverage to an active, eligible employee.",
+          employee,
+        ),
+      );
+    }
     if (entry.status !== "work" && entry.processIds.length > 0) {
       conflicts.push(
         makeConflict(
           "hard",
+          "invalid_status_coverage",
           entry.date,
           `${employee.name} has process coverage while marked ${entry.status}.`,
           "Mark the employee as working or remove process coverage.",
@@ -97,6 +134,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
       conflicts.push(
         makeConflict(
           "warning",
+          "unassigned_work",
           entry.date,
           `${employee.name} is marked working without process coverage.`,
           "Assign an eligible process or mark the employee off.",
@@ -112,6 +150,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         conflicts.push(
           makeConflict(
             "hard",
+            "unknown_process",
             entry.date,
             `Roster entry references unknown process ${processId}.`,
             "Restore the process or remove the invalid coverage.",
@@ -129,6 +168,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         conflicts.push(
           makeConflict(
             "hard",
+            "ineligible_employee",
             entry.date,
             `${employee.name} is not assigned to ${process.brandName} / ${process.processName}.`,
             "Assign the employee as a primary or backup, or choose an eligible employee.",
@@ -137,17 +177,11 @@ export function validateRoster(input: ValidationInput): Conflict[] {
           ),
         );
       }
-      const onLeave = leaves.some(
-        (leave) =>
-          leave.employeeId === employee.id &&
-          leave.status === "approved" &&
-          leave.startDate <= entry.date &&
-          leave.endDate >= entry.date,
-      );
-      if (onLeave) {
+      if (onApprovedLeave) {
         conflicts.push(
           makeConflict(
             "hard",
+            "approved_leave",
             entry.date,
             `${employee.name} is working during approved leave.`,
             "Keep approved leave immutable and assign an eligible backup.",
@@ -160,6 +194,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         conflicts.push(
           makeConflict(
             "hard",
+            "non_operating_process",
             entry.date,
             `${process.brandName} / ${process.processName} is not operating on this date.`,
             "Remove coverage or correct the process operating calendar.",
@@ -172,6 +207,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         conflicts.push(
           makeConflict(
             "hard",
+            "shift_overlap",
             entry.date,
             `${employee.name} has overlapping process shifts.`,
             "Move one process to a non-overlapping shift or another eligible employee.",
@@ -187,6 +223,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
       conflicts.push(
         makeConflict(
           "hard",
+          "capacity_exceeded",
           entry.date,
           `${employee.name} has ${workload} workload units against a daily capacity of ${employee.dailyCapacity}.`,
           "Move coverage to a free backup or reduce the assigned workload.",
@@ -196,12 +233,59 @@ export function validateRoster(input: ValidationInput): Conflict[] {
     }
   }
 
+  const coverageByDateProcess = new Map<string, Set<string>>();
+  const validAssignments = new Set(
+    assignments.map((assignment) => `${assignment.employeeId}|${assignment.processId}`),
+  );
+  for (const entry of entries) {
+    if (entry.status !== "work") continue;
+    const employee = employeeById.get(entry.employeeId);
+    if (
+      !employee ||
+      !employee.active ||
+      leaves.some(
+        (leave) =>
+          leave.employeeId === employee.id &&
+          leave.status === "approved" &&
+          leave.startDate <= entry.date &&
+          leave.endDate >= entry.date,
+      )
+    ) {
+      continue;
+    }
+    const coveredProcesses = entry.processIds
+      .map((processId) => processById.get(processId))
+      .filter((process): process is BrandProcess => process !== undefined);
+    const overloaded =
+      coveredProcesses.reduce((sum, process) => sum + process.workloadUnits, 0) >
+      employee.dailyCapacity;
+    const hasOverlap = coveredProcesses.some((process, index) =>
+      coveredProcesses
+        .slice(0, index)
+        .some((previous) => overlaps(previous.shift, process.shift)),
+    );
+    if (overloaded || hasOverlap) continue;
+    for (const process of coveredProcesses) {
+      if (
+        !validAssignments.has(`${employee.id}|${process.id}`) ||
+        !operates(process, entry.date, holidays)
+      ) {
+        continue;
+      }
+      const key = `${entry.date}|${process.id}`;
+      const coveredEmployees = coverageByDateProcess.get(key) ?? new Set<string>();
+      coveredEmployees.add(employee.id);
+      coverageByDateProcess.set(key, coveredEmployees);
+    }
+  }
+
   for (const employee of employees.filter((item) => item.active)) {
     for (const date of monthDates(input.month)) {
       if (!byEmployeeDate.has(`${employee.id}|${date}`)) {
         conflicts.push(
           makeConflict(
             "hard",
+            "missing_entry",
             date,
             `${employee.name} has no roster entry for this date.`,
             "Restore the roster cell or regenerate the affected date.",
@@ -216,27 +300,13 @@ export function validateRoster(input: ValidationInput): Conflict[] {
     for (const process of processes) {
       if (!operates(process, date, holidays)) continue;
       const required = minimumForDate(process, date);
-      const covered = new Set(
-        entries
-          .filter(
-            (entry) =>
-              entry.date === date &&
-              entry.status === "work" &&
-              entry.processIds.includes(process.id) &&
-              !leaves.some(
-                (leave) =>
-                  leave.employeeId === entry.employeeId &&
-                  leave.status === "approved" &&
-                  leave.startDate <= date &&
-                  leave.endDate >= date,
-              ),
-          )
-          .map((entry) => entry.employeeId),
-      );
+      const covered =
+        coverageByDateProcess.get(`${date}|${process.id}`) ?? new Set<string>();
       if (covered.size < required) {
         conflicts.push(
           makeConflict(
             "hard",
+            "missing_coverage",
             date,
             `${process.brandName} / ${process.processName} has ${covered.size} of ${required} distinct employees.`,
             "Assign eligible, available employees; add a backup if no eligible employee is free.",
@@ -277,6 +347,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         conflicts.push(
           makeConflict(
             "hard",
+            "consecutive_days",
             entry.date,
             `${employee.name} exceeds the ${employee.maxConsecutiveDays}-day consecutive-work limit.`,
             "Move an eligible shift to a backup and provide a day off.",
@@ -292,6 +363,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         conflicts.push(
           makeConflict(
             "hard",
+            "weekly_off",
             week,
             `${employee.name} has no weekly off during the week starting ${week}.`,
             "Move one shift to an eligible backup to create a weekly off.",

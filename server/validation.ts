@@ -44,6 +44,11 @@ export const repairSchema = z.object({
   employeeId: z.string().min(1).max(80),
 });
 
+export const reopenSchema = z.object({
+  version: z.number().int().positive(),
+  reason: z.string().trim().min(1).max(2000),
+});
+
 export function idParamSchema(...keys: string[]) {
   return z.object(
     Object.fromEntries(keys.map((key) => [key, z.string().min(1).max(100)])),

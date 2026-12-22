@@ -1,11 +1,13 @@
 import { zValidator } from "@hono/zod-validator";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { validateRoster } from "../src/engine/validate";
 import { applyBackupFix, RepairError } from "../src/engine/repair";
-import { users } from "../src/db/schema";
+import { assertPublishAllowed, PublishBlockedError } from "../src/engine/publish";
+import { buildGuardedInsert } from "./write-batch";
+import { auditLog, rosterVersions, users } from "../src/db/schema";
 import { clearSession, establishSession, passwordMatches, requireRoles, requireSession } from "./auth";
 import { registerMasterRoutes } from "./master";
 import { getDatabase, loadMasterData, loadRosterInput } from "./repository";
@@ -18,6 +20,7 @@ import {
   monthSchema,
   publishSchema,
   repairSchema,
+  reopenSchema,
   saveRosterSchema,
 } from "./validation";
 
@@ -45,22 +48,24 @@ function assertMonth(month: string): void {
 
 function preparedInsert(
   env: WorkerEnv,
-  table: string,
+  table: "roster_entries" | "roster_entry_processes",
   columns: string[],
   rows: unknown[][],
   chunkSize: number,
+  guard: { rosterId: string; version: number; nonce: string },
 ): D1PreparedStatement[] {
   const statements: D1PreparedStatement[] = [];
   for (let offset = 0; offset < rows.length; offset += chunkSize) {
     const chunk = rows.slice(offset, offset + chunkSize);
-    const rowValues = chunk
-      .map(() => `(${columns.map(() => "?").join(", ")})`)
-      .join(", ");
-    const values = chunk.flat();
+    const insert = buildGuardedInsert({
+      table,
+      columns,
+      rows: chunk,
+      guard,
+    });
+    if (!insert) continue;
     statements.push(
-      env.DB.prepare(
-        `INSERT INTO ${table} (${columns.join(", ")}) VALUES ${rowValues}`,
-      ).bind(...values),
+      env.DB.prepare(insert.sql).bind(...insert.values),
     );
   }
   return statements;
@@ -89,16 +94,22 @@ async function saveEntries(input: {
 }): Promise<{ rosterId: string; version: number }> {
   const rosterId = input.rosterId ?? crypto.randomUUID();
   const nextVersion = input.version + 1;
+  const writeNonce = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [
     input.env.DB.prepare(
       "INSERT INTO rosters (id, month, version, status) VALUES (?, ?, 0, 'draft') ON CONFLICT(month) DO NOTHING",
     ).bind(rosterId, input.month),
     input.env.DB.prepare(
-      "UPDATE rosters SET version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND version = ? AND status = 'draft'",
-    ).bind(nextVersion, rosterId, input.version),
+      "UPDATE rosters SET version = ?, updated_at = ? WHERE id = ? AND version = ? AND status = 'draft'",
+    ).bind(nextVersion, writeNonce, rosterId, input.version),
     input.env.DB.prepare(
-      "DELETE FROM roster_entries WHERE roster_id = ? AND EXISTS (SELECT 1 FROM rosters WHERE id = ? AND version = ?)",
-    ).bind(rosterId, rosterId, nextVersion),
+      `DELETE FROM roster_entries
+       WHERE roster_id = ?
+       AND EXISTS (
+         SELECT 1 FROM rosters
+         WHERE id = ? AND version = ? AND status = 'draft' AND updated_at = ?
+       )`,
+    ).bind(rosterId, rosterId, nextVersion, writeNonce),
   ];
   const entryRows: unknown[][] = [];
   const processRows: unknown[][] = [];
@@ -132,6 +143,7 @@ async function saveEntries(input: {
       ],
       entryRows,
       12,
+      { rosterId, version: nextVersion, nonce: writeNonce },
     ),
     ...preparedInsert(
       input.env,
@@ -139,6 +151,7 @@ async function saveEntries(input: {
       ["roster_entry_id", "brand_process_id"],
       processRows,
       40,
+      { rosterId, version: nextVersion, nonce: writeNonce },
     ),
   );
   statements.push(
@@ -146,7 +159,7 @@ async function saveEntries(input: {
       `INSERT INTO audit_log
         (id, actor_user_id, action, entity_type, entity_id, before_json, after_json)
        SELECT ?, ?, ?, 'roster', ?, ?, ?
-       WHERE EXISTS (SELECT 1 FROM rosters WHERE id = ? AND version = ?)`,
+       WHERE EXISTS (SELECT 1 FROM rosters WHERE id = ? AND version = ? AND status = 'draft' AND updated_at = ?)`,
     ).bind(
       crypto.randomUUID(),
       input.actorId,
@@ -156,6 +169,7 @@ async function saveEntries(input: {
       JSON.stringify(input.entries),
       rosterId,
       nextVersion,
+      writeNonce,
     ),
   );
   const results = await input.env.DB.batch(statements);
@@ -236,6 +250,25 @@ app.use("/api/*", async (c, next) => {
 
 app.get("/api/auth/session", (c) => c.json({ user: c.get("user") }));
 
+app.get("/api/audit", requireRoles("manager"), async (c) => {
+  const rows = await getDatabase(c.env)
+    .select({
+      id: auditLog.id,
+      actorName: users.displayName,
+      action: auditLog.action,
+      entityType: auditLog.entityType,
+      entityId: auditLog.entityId,
+      beforeJson: auditLog.beforeJson,
+      afterJson: auditLog.afterJson,
+      createdAt: auditLog.createdAt,
+    })
+    .from(auditLog)
+    .leftJoin(users, eq(auditLog.actorUserId, users.id))
+    .orderBy(desc(auditLog.createdAt))
+    .limit(100);
+  return c.json({ entries: rows });
+});
+
 app.get(
   "/api/bootstrap",
   zValidator("query", monthQuery),
@@ -306,6 +339,49 @@ app.get(
       entries: state.entries,
       conflicts,
     });
+  },
+);
+
+app.get(
+  "/api/rosters/:month/history",
+  requireRoles("manager"),
+  zValidator("param", monthParams),
+  async (c) => {
+    const { month } = c.req.valid("param");
+    assertMonth(month);
+    const state = await loadRosterInput(c.env, month);
+    if (!state.rosterId) return c.json({ versions: [], audit: [] });
+    const db = getDatabase(c.env);
+    const [versions, audit] = await Promise.all([
+      db
+        .select({
+          version: rosterVersions.version,
+          publishedByName: users.displayName,
+          overrideReason: rosterVersions.overrideReason,
+          createdAt: rosterVersions.createdAt,
+        })
+        .from(rosterVersions)
+        .leftJoin(users, eq(rosterVersions.publishedBy, users.id))
+        .where(eq(rosterVersions.rosterId, state.rosterId))
+        .orderBy(desc(rosterVersions.version)),
+      db
+        .select({
+          id: auditLog.id,
+          actorName: users.displayName,
+          action: auditLog.action,
+          beforeJson: auditLog.beforeJson,
+          afterJson: auditLog.afterJson,
+          createdAt: auditLog.createdAt,
+        })
+        .from(auditLog)
+        .leftJoin(users, eq(auditLog.actorUserId, users.id))
+        .where(
+          and(eq(auditLog.entityType, "roster"), eq(auditLog.entityId, state.rosterId)),
+        )
+        .orderBy(desc(auditLog.createdAt))
+        .limit(100),
+    ]);
+    return c.json({ versions, audit });
   },
 );
 
@@ -465,16 +541,13 @@ app.post(
       throw new HTTPException(409, { message: "This roster is already published." });
     }
     const conflicts = validateRoster({ ...state.input, entries: state.entries });
-    const hardConflicts = conflicts.filter((conflict) => conflict.severity === "hard");
-    if (hardConflicts.some((conflict) => conflict.reason.includes("approved leave"))) {
-      throw new HTTPException(422, {
-        message: "Approved leave is never eligible for a manager override.",
-      });
-    }
-    if (hardConflicts.length > 0 && !overrideReason?.trim()) {
-      throw new HTTPException(422, {
-        message: "A written manager override reason is required to publish hard conflicts.",
-      });
+    try {
+      assertPublishAllowed(conflicts, overrideReason);
+    } catch (error) {
+      if (error instanceof PublishBlockedError) {
+        throw new HTTPException(422, { message: error.message });
+      }
+      throw error;
     }
 
     const db = getDatabase(c.env);
@@ -510,6 +583,29 @@ app.post(
         state.rosterId,
         nextVersion,
       ),
+      ...state.entries
+        .filter((entry) => entry.compOffEarned)
+        .map((entry) =>
+          c.env.DB.prepare(
+            `INSERT INTO comp_off_ledger (id, employee_id, earned_on, source)
+             SELECT ?, ?, ?, 'holiday_work'
+             WHERE EXISTS (
+               SELECT 1 FROM rosters WHERE id = ? AND version = ? AND status = 'published'
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM comp_off_ledger
+               WHERE employee_id = ? AND earned_on = ? AND source = 'holiday_work'
+             )`,
+          ).bind(
+            crypto.randomUUID(),
+            entry.employeeId,
+            entry.date,
+            state.rosterId,
+            nextVersion,
+            entry.employeeId,
+            entry.date,
+          ),
+        ),
       ...podLeads.map((lead) =>
         c.env.DB.prepare(
           "INSERT INTO notifications (id, user_id, title, body, href) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM rosters WHERE id = ? AND version = ? AND status = 'published')",
@@ -529,6 +625,46 @@ app.post(
       throw new HTTPException(409, { message: "Roster changed while publishing. Reload and retry." });
     }
     return c.json({ rosterId: state.rosterId, version: nextVersion, conflicts });
+  },
+);
+
+app.post(
+  "/api/rosters/:month/reopen",
+  requireRoles("manager"),
+  zValidator("param", monthParams),
+  zValidator("json", reopenSchema),
+  async (c) => {
+    const { month } = c.req.valid("param");
+    const { version, reason } = c.req.valid("json");
+    assertMonth(month);
+    const state = await loadRosterInput(c.env, month);
+    if (!state.rosterId || state.version !== version) {
+      throw new HTTPException(409, { message: "Roster version is stale. Reload before reopening." });
+    }
+    if (state.status !== "published") {
+      throw new HTTPException(409, { message: "Only a published roster can be reopened." });
+    }
+    const nextVersion = version + 1;
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare(
+        "UPDATE rosters SET status = 'draft', version = ?, published_at = NULL, published_by = NULL, override_reason = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND version = ? AND status = 'published'",
+      ).bind(nextVersion, state.rosterId, version),
+      c.env.DB.prepare(
+        "INSERT INTO audit_log (id, actor_user_id, action, entity_type, entity_id, before_json, after_json) SELECT ?, ?, 'roster.reopened', 'roster', ?, ?, ? WHERE EXISTS (SELECT 1 FROM rosters WHERE id = ? AND version = ? AND status = 'draft')",
+      ).bind(
+        crypto.randomUUID(),
+        c.get("user").id,
+        state.rosterId,
+        JSON.stringify({ status: "published", version }),
+        JSON.stringify({ status: "draft", version: nextVersion, reason }),
+        state.rosterId,
+        nextVersion,
+      ),
+    ]);
+    if (results[0]?.meta.changes !== 1) {
+      throw new HTTPException(409, { message: "Roster changed while reopening. Reload and retry." });
+    }
+    return c.json({ rosterId: state.rosterId, version: nextVersion, status: "draft" });
   },
 );
 

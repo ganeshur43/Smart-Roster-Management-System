@@ -7,6 +7,22 @@ export type Weekday = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
 export type AssignmentRole = "primary" | "backup";
 export type EntryStatus = "work" | "off" | "leave" | "unassigned";
 export type ConflictSeverity = "hard" | "warning";
+export type ConflictCode =
+  | "duplicate_entry"
+  | "unknown_employee"
+  | "inactive_employee"
+  | "invalid_status_coverage"
+  | "unassigned_work"
+  | "unknown_process"
+  | "ineligible_employee"
+  | "approved_leave"
+  | "non_operating_process"
+  | "shift_overlap"
+  | "capacity_exceeded"
+  | "missing_entry"
+  | "missing_coverage"
+  | "consecutive_days"
+  | "weekly_off";
 
 export interface Employee {
   id: string;
@@ -78,6 +94,7 @@ export interface RosterInput {
 }
 
 export interface Conflict {
+  code: ConflictCode;
   severity: ConflictSeverity;
   date: string;
   brandId: string | null;

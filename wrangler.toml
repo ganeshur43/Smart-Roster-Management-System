@@ -1,0 +1,18 @@
+name = "smart-roster"
+main = "server/index.ts"
+compatibility_date = "2026-12-17"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "smart-roster"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "drizzle/migrations"
+
+[vars]
+SESSION_COOKIE_NAME = "roster_session"
+SESSION_TTL_SECONDS = "28800"

@@ -9,6 +9,12 @@
     "test": "vitest run",
     "build": "tsc -b && vite build",
     "lint": "oxlint src server",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply smart-roster --local",
+    "db:migrate:remote": "wrangler d1 migrations apply smart-roster --remote",
+    "db:seed:local": "wrangler d1 execute smart-roster --local --file=./drizzle/seed.sql",
+    "db:seed:remote": "wrangler d1 execute smart-roster --remote --file=./drizzle/seed.sql",
+    "seed:sql": "node scripts/seed.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -35,5 +41,11 @@
     "vite": "^8.4.5",
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.18.20": true,
+    "workerd@1.20261217.1": true
   }
 }

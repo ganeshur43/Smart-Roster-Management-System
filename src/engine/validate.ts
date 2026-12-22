@@ -55,6 +55,23 @@ export function validateRoster(input: ValidationInput): Conflict[] {
   const { employees, processes, assignments, leaves, holidays } = input;
   const processById = new Map(processes.map((process) => [process.id, process]));
   const employeeById = new Map(employees.map((employee) => [employee.id, employee]));
+  const validAssignments = new Set(
+    assignments.map((assignment) => `${assignment.employeeId}|${assignment.processId}`),
+  );
+  const approvedLeavesByEmployee = new Map<string, Leave[]>();
+  for (const leave of leaves) {
+    if (leave.status !== "approved") continue;
+    approvedLeavesByEmployee.set(leave.employeeId, [
+      ...(approvedLeavesByEmployee.get(leave.employeeId) ?? []),
+      leave,
+    ]);
+  }
+  const datesInMonth = monthDates(input.month);
+  const coverageByDateProcess = new Map<string, Set<string>>();
+  const isOnApprovedLeave = (employeeId: string, date: string) =>
+    (approvedLeavesByEmployee.get(employeeId) ?? []).some(
+      (leave) => leave.startDate <= date && leave.endDate >= date,
+    );
   const entries = [...(input.contextEntries ?? []), ...input.entries];
   const byEmployeeDate = new Map<string, RosterEntry>();
   const conflicts: Conflict[] = [];
@@ -74,13 +91,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
       );
     }
     byEmployeeDate.set(key, entry);
-    const onApprovedLeave = leaves.some(
-      (leave) =>
-        leave.employeeId === entry.employeeId &&
-        leave.status === "approved" &&
-        leave.startDate <= entry.date &&
-        leave.endDate >= entry.date,
-    );
+    const onApprovedLeave = isOnApprovedLeave(entry.employeeId, entry.date);
     const employee = employeeById.get(entry.employeeId);
     if (!employee) {
       if (entry.status === "work" && onApprovedLeave) {
@@ -106,6 +117,9 @@ export function validateRoster(input: ValidationInput): Conflict[] {
       );
       continue;
     }
+    let entryCoverageEligible =
+      employee.active && entry.status === "work" && !onApprovedLeave;
+    const coverageProcesses: BrandProcess[] = [];
     if (!employee.active && entry.status === "work") {
       conflicts.push(
         makeConflict(
@@ -159,11 +173,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         );
         continue;
       }
-      const eligible = assignments.some(
-        (assignment) =>
-          assignment.employeeId === employee.id &&
-          assignment.processId === processId,
-      );
+      const eligible = validAssignments.has(`${employee.id}|${processId}`);
       if (!eligible) {
         conflicts.push(
           makeConflict(
@@ -204,6 +214,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         );
       }
       if (shifts.some((shift) => overlaps(shift.shift, process.shift))) {
+        entryCoverageEligible = false;
         conflicts.push(
           makeConflict(
             "hard",
@@ -216,10 +227,14 @@ export function validateRoster(input: ValidationInput): Conflict[] {
           ),
         );
       }
+      if (eligible && operates(process, entry.date, holidays)) {
+        coverageProcesses.push(process);
+      }
       shifts.push(process);
       workload += process.workloadUnits;
     }
     if (workload > employee.dailyCapacity) {
+      entryCoverageEligible = false;
       conflicts.push(
         makeConflict(
           "hard",
@@ -231,56 +246,18 @@ export function validateRoster(input: ValidationInput): Conflict[] {
         ),
       );
     }
-  }
-
-  const coverageByDateProcess = new Map<string, Set<string>>();
-  const validAssignments = new Set(
-    assignments.map((assignment) => `${assignment.employeeId}|${assignment.processId}`),
-  );
-  for (const entry of entries) {
-    if (entry.status !== "work") continue;
-    const employee = employeeById.get(entry.employeeId);
-    if (
-      !employee ||
-      !employee.active ||
-      leaves.some(
-        (leave) =>
-          leave.employeeId === employee.id &&
-          leave.status === "approved" &&
-          leave.startDate <= entry.date &&
-          leave.endDate >= entry.date,
-      )
-    ) {
-      continue;
-    }
-    const coveredProcesses = entry.processIds
-      .map((processId) => processById.get(processId))
-      .filter((process): process is BrandProcess => process !== undefined);
-    const overloaded =
-      coveredProcesses.reduce((sum, process) => sum + process.workloadUnits, 0) >
-      employee.dailyCapacity;
-    const hasOverlap = coveredProcesses.some((process, index) =>
-      coveredProcesses
-        .slice(0, index)
-        .some((previous) => overlaps(previous.shift, process.shift)),
-    );
-    if (overloaded || hasOverlap) continue;
-    for (const process of coveredProcesses) {
-      if (
-        !validAssignments.has(`${employee.id}|${process.id}`) ||
-        !operates(process, entry.date, holidays)
-      ) {
-        continue;
+    if (entryCoverageEligible) {
+      for (const process of coverageProcesses) {
+        const key = `${entry.date}|${process.id}`;
+        const coveredEmployees = coverageByDateProcess.get(key) ?? new Set<string>();
+        coveredEmployees.add(employee.id);
+        coverageByDateProcess.set(key, coveredEmployees);
       }
-      const key = `${entry.date}|${process.id}`;
-      const coveredEmployees = coverageByDateProcess.get(key) ?? new Set<string>();
-      coveredEmployees.add(employee.id);
-      coverageByDateProcess.set(key, coveredEmployees);
     }
   }
 
   for (const employee of employees.filter((item) => item.active)) {
-    for (const date of monthDates(input.month)) {
+    for (const date of datesInMonth) {
       if (!byEmployeeDate.has(`${employee.id}|${date}`)) {
         conflicts.push(
           makeConflict(
@@ -296,7 +273,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
     }
   }
 
-  for (const date of monthDates(input.month)) {
+  for (const date of datesInMonth) {
     for (const process of processes) {
       if (!operates(process, date, holidays)) continue;
       const required = minimumForDate(process, date);

@@ -2,10 +2,12 @@ import {
   Activity,
   AlertCircle,
   ArrowUpRight,
+  Bell,
   CalendarDays,
   CheckCircle2,
   Clock3,
   Database,
+  FileClock,
   LayoutDashboard,
   LockKeyhole,
   LogOut,
@@ -91,6 +93,42 @@ interface RepairResponse {
   diff: RosterDiff;
   recommendation: BackupRecommendation;
   conflicts: Conflict[];
+}
+interface RosterHistoryResponse {
+  versions: {
+    version: number;
+    publishedByName: string | null;
+    overrideReason: string | null;
+    createdAt: string;
+  }[];
+  audit: {
+    id: string;
+    actorName: string | null;
+    action: string;
+    beforeJson: string | null;
+    afterJson: string | null;
+    createdAt: string;
+  }[];
+}
+interface GlobalAuditResponse {
+  entries: {
+    id: string;
+    actorName: string | null;
+    action: string;
+    entityType: string;
+    entityId: string;
+    beforeJson: string | null;
+    afterJson: string | null;
+    createdAt: string;
+  }[];
+}
+interface UserNotification {
+  id: string;
+  title: string;
+  body: string;
+  href: string;
+  readAt: string | null;
+  createdAt: string;
 }
 interface MasterEditorProps {
   resource: MasterResource;
@@ -591,6 +629,13 @@ function App() {
             <p className="topbar-subtitle">{title.subtitle}</p>
           </div>
           <div className="topbar-actions">
+            <NotificationsMenu
+              onOpen={(href) => {
+                const notificationMonth = href.match(/^\/roster\/(\d{4}-\d{2})$/)?.[1];
+                if (notificationMonth) setMonth(notificationMonth);
+                setPage("roster");
+              }}
+            />
             <label className="sr-only" htmlFor="month-select">Roster month</label>
             <input
               id="month-select"
@@ -660,6 +705,99 @@ function App() {
           )}
         </div>
       </main>
+    </div>
+  );
+}
+
+function NotificationsMenu({ onOpen }: { onOpen: (href: string) => void }) {
+  const [notifications, setNotifications] = useState<UserNotification[]>([]);
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const unreadCount = notifications.filter((notification) => !notification.readAt).length;
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await apiRequest<{ notifications: UserNotification[] }>("/api/notifications");
+      setNotifications(response.notifications);
+      setError(null);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not load notifications.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const openNotification = async (notification: UserNotification) => {
+    if (!notification.readAt) {
+      try {
+        await apiRequest(`/api/notifications/${encodeURIComponent(notification.id)}/read`, {
+          method: "POST",
+        });
+        setNotifications((current) =>
+          current.map((item) =>
+            item.id === notification.id
+              ? { ...item, readAt: new Date().toISOString() }
+              : item,
+          ),
+        );
+      } catch (requestError) {
+        setError(requestError instanceof Error ? requestError.message : "Could not mark notification read.");
+        return;
+      }
+    }
+    onOpen(notification.href);
+    setOpen(false);
+  };
+  return (
+    <div className="notification-menu">
+      <button
+        type="button"
+        className="button small notification-trigger"
+        aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Bell size={15} />
+        <span className="notification-label">Notifications</span>
+        {unreadCount > 0 && <span className="notification-count">{unreadCount > 9 ? "9+" : unreadCount}</span>}
+      </button>
+      {open && (
+        <section className="notification-popover" aria-label="Notifications">
+          <div className="notification-popover-heading">
+            <strong>Notifications</strong>
+            <button type="button" className="text-button" onClick={() => void refresh()} disabled={loading}>
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+          {error && <p className="notification-error" role="alert">{error}</p>}
+          {loading && notifications.length === 0 ? (
+            <div className="empty-inline" role="status">Loading notifications…</div>
+          ) : notifications.length === 0 ? (
+            <div className="empty-inline">No notifications yet.</div>
+          ) : (
+            <div className="notification-list">
+              {notifications.map((notification) => (
+                <button
+                  type="button"
+                  className={`notification-item ${notification.readAt ? "read" : "unread"}`}
+                  key={notification.id}
+                  onClick={() => void openNotification(notification)}
+                >
+                  <span className="notification-item-title">{notification.title}</span>
+                  <span className="notification-item-body">{notification.body}</span>
+                  <span className="notification-item-date">{formatTimestamp(notification.createdAt)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }
@@ -1140,6 +1278,7 @@ function RosterPage({
   const [recommendations, setRecommendations] = useState<BackupRecommendation[]>([]);
   const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [lastDiff, setLastDiff] = useState<RosterDiff | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const dates = useMemo(() => monthDates(month), [month]);
   useEffect(() => {
     setSelectedDate(`${month}-01`);
@@ -1181,6 +1320,11 @@ function RosterPage({
           </p>
         </div>
         <div className="toolbar">
+          {role === "manager" && (
+            <button type="button" className="button" onClick={() => setShowHistory((value) => !value)}>
+              <FileClock size={14} /> {showHistory ? "Hide history" : "Version history & audit"}
+            </button>
+          )}
           {roster?.rosterId && input && (
             <button type="button" className="button" onClick={() => {
               const csv = rosterCsv({
@@ -1385,6 +1529,9 @@ function RosterPage({
           <ConflictList conflicts={roster?.conflicts ?? []} />
         </section>
       )}
+      {showHistory && role === "manager" && (
+        <HistoryPanel month={month} />
+      )}
 
       {roster?.conflicts.some((conflict) => conflict.processId && conflict.reason.includes("distinct employees")) && (
         <BackupPanel
@@ -1430,6 +1577,95 @@ function RosterPage({
       )}
     </>
   );
+}
+
+function HistoryPanel({ month }: { month: string }) {
+  const [history, setHistory] = useState<RosterHistoryResponse | null>(null);
+  const [globalAudit, setGlobalAudit] = useState<GlobalAuditResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    Promise.all([
+      apiRequest<RosterHistoryResponse>(`/api/rosters/${encodeURIComponent(month)}/history`),
+      apiRequest<GlobalAuditResponse>("/api/audit"),
+    ])
+      .then(([monthHistory, audit]) => {
+        if (!active) return;
+        setHistory(monthHistory);
+        setGlobalAudit(audit);
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setError(requestError instanceof Error ? requestError.message : "Could not load roster history.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [month]);
+
+  return (
+    <section className="panel history-panel" aria-label="Roster version history and audit trail">
+      <div className="panel-heading">
+        <div><h2>Version history & audit</h2><p>Published snapshots and recent recorded changes. Audit payloads are abbreviated for display.</p></div>
+      </div>
+      {error && <Notice kind="error">{error}</Notice>}
+      {loading ? (
+        <div className="loading-state" role="status">Loading audit history…</div>
+      ) : (
+        <div className="history-grid">
+          <div className="history-column">
+            <h3>Published versions · {month}</h3>
+            {history?.versions.length ? history.versions.map((version) => (
+              <article className="history-item" key={version.version}>
+                <div className="history-item-heading">
+                  <strong>Version {version.version}</strong>
+                  <span>{formatTimestamp(version.createdAt)}</span>
+                </div>
+                <div className="history-detail">Published by {version.publishedByName ?? "Former user"}</div>
+                {version.overrideReason && <div className="history-override"><strong>Override reason:</strong> {version.overrideReason}</div>}
+              </article>
+            )) : <div className="empty-inline">No published snapshots for this month yet.</div>}
+          </div>
+          <div className="history-column">
+            <h3>Recent audit events</h3>
+            {globalAudit?.entries.length ? globalAudit.entries.slice(0, 30).map((event) => (
+              <article className="history-item" key={event.id}>
+                <div className="history-item-heading">
+                  <strong>{event.action.replaceAll(".", " ")}</strong>
+                  <span>{formatTimestamp(event.createdAt)}</span>
+                </div>
+                <div className="history-detail">{event.actorName ?? "Former user"} · {event.entityType} · {event.entityId}</div>
+                {(event.beforeJson || event.afterJson) && (
+                  <details className="audit-detail">
+                    <summary>Show before / after details</summary>
+                    <div><strong>Before</strong><pre>{event.beforeJson ?? "No previous value"}</pre></div>
+                    <div><strong>After</strong><pre>{event.afterJson ?? "No value after change"}</pre></div>
+                  </details>
+                )}
+              </article>
+            )) : <div className="empty-inline">No audit entries yet.</div>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function formatTimestamp(value: string) {
+  const parsed = new Date(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);
+  return Number.isNaN(parsed.getTime())
+    ? value
+    : new Intl.DateTimeFormat("en", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(parsed);
 }
 
 function CellEditor({

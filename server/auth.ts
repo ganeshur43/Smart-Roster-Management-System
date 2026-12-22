@@ -171,6 +171,13 @@ export function requireRoles(
   };
 }
 
+export function canEditEmployee(
+  user: AuthenticatedUser,
+  employeePodId: string,
+): boolean {
+  return user.role === "manager" || user.podId === employeePodId;
+}
+
 export async function passwordMatches(
   submitted: string,
   expected: string,

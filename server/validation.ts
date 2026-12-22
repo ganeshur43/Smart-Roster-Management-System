@@ -60,3 +60,7 @@ export const dateParamSchema = z.object({
   employeeId: z.string().min(1).max(100),
   date: z.string().date(),
 });
+
+export const notificationParamSchema = z.object({
+  id: z.string().min(1).max(100),
+});

@@ -1,5 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -8,7 +8,14 @@ import { applyBackupFix, RepairError } from "../src/engine/repair";
 import { assertPublishAllowed, PublishBlockedError } from "../src/engine/publish";
 import { buildGuardedInsert } from "./write-batch";
 import { auditLog, rosterVersions, users } from "../src/db/schema";
-import { clearSession, establishSession, passwordMatches, requireRoles, requireSession } from "./auth";
+import {
+  canEditEmployee,
+  clearSession,
+  establishSession,
+  passwordMatches,
+  requireRoles,
+  requireSession,
+} from "./auth";
 import { registerMasterRoutes } from "./master";
 import { getDatabase, loadMasterData, loadRosterInput } from "./repository";
 import type { RosterEntry } from "../src/engine/types";
@@ -18,6 +25,7 @@ import {
   loginSchema,
   manualEntrySchema,
   monthSchema,
+  notificationParamSchema,
   publishSchema,
   repairSchema,
   reopenSchema,
@@ -250,6 +258,48 @@ app.use("/api/*", async (c, next) => {
 
 app.get("/api/auth/session", (c) => c.json({ user: c.get("user") }));
 
+app.get("/api/notifications", async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT id, title, body, href, read_at AS readAt, created_at AS createdAt
+     FROM notifications
+     WHERE user_id = ?
+     ORDER BY created_at DESC
+     LIMIT 50`,
+  )
+    .bind(c.get("user").id)
+    .all<{
+      id: string;
+      title: string;
+      body: string;
+      href: string;
+      readAt: string | null;
+      createdAt: string;
+    }>();
+  return c.json({ notifications: rows.results });
+});
+
+app.post(
+  "/api/notifications/:id/read",
+  zValidator("param", notificationParamSchema),
+  async (c) => {
+    const { id } = c.req.valid("param");
+    const result = await c.env.DB.prepare(
+      "UPDATE notifications SET read_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND read_at IS NULL",
+    )
+      .bind(id, c.get("user").id)
+      .run();
+    if (result.meta.changes === 0) {
+      const existing = await c.env.DB.prepare(
+        "SELECT id FROM notifications WHERE id = ? AND user_id = ?",
+      )
+        .bind(id, c.get("user").id)
+        .first();
+      if (!existing) throw new HTTPException(404, { message: "Notification not found." });
+    }
+    return c.json({ ok: true });
+  },
+);
+
 app.get("/api/audit", requireRoles("manager"), async (c) => {
   const rows = await getDatabase(c.env)
     .select({
@@ -258,8 +308,8 @@ app.get("/api/audit", requireRoles("manager"), async (c) => {
       action: auditLog.action,
       entityType: auditLog.entityType,
       entityId: auditLog.entityId,
-      beforeJson: auditLog.beforeJson,
-      afterJson: auditLog.afterJson,
+      beforeJson: sql<string | null>`substr(${auditLog.beforeJson}, 1, 1200)`,
+      afterJson: sql<string | null>`substr(${auditLog.afterJson}, 1, 1200)`,
       createdAt: auditLog.createdAt,
     })
     .from(auditLog)
@@ -369,8 +419,8 @@ app.get(
           id: auditLog.id,
           actorName: users.displayName,
           action: auditLog.action,
-          beforeJson: auditLog.beforeJson,
-          afterJson: auditLog.afterJson,
+          beforeJson: sql<string | null>`substr(${auditLog.beforeJson}, 1, 1200)`,
+          afterJson: sql<string | null>`substr(${auditLog.afterJson}, 1, 1200)`,
           createdAt: auditLog.createdAt,
         })
         .from(auditLog)
@@ -467,7 +517,7 @@ app.put(
     const employee = state.input.employees.find((item) => item.id === employeeId);
     if (!employee) throw new HTTPException(404, { message: "Employee not found." });
     const user = c.get("user");
-    if (user.role === "pod_lead" && employee.podId !== user.podId) {
+    if (!canEditEmployee(user, employee.podId)) {
       throw new HTTPException(403, { message: "Pod leads may only edit employees in their own pod." });
     }
     const current = state.entries.find(

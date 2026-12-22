@@ -3,6 +3,7 @@ import {
   loginSchema,
   manualEntrySchema,
   monthSchema,
+  notificationParamSchema,
   publishSchema,
   saveRosterSchema,
 } from "./validation";
@@ -54,5 +55,15 @@ describe("API request validation", () => {
     expect(
       publishSchema.safeParse({ version: 0, overrideReason: "reason" }).success,
     ).toBe(false);
+  });
+
+  it("rejects malformed notification identifiers", () => {
+    expect(notificationParamSchema.safeParse({ id: "notification-1" }).success).toBe(
+      true,
+    );
+    expect(notificationParamSchema.safeParse({ id: "" }).success).toBe(false);
+    expect(notificationParamSchema.safeParse({ id: "a".repeat(101) }).success).toBe(
+      false,
+    );
   });
 });

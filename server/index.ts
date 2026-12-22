@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { validateRoster } from "../src/engine/validate";
+import { applyBackupFix, RepairError } from "../src/engine/repair";
 import { users } from "../src/db/schema";
 import { clearSession, establishSession, passwordMatches, requireRoles, requireSession } from "./auth";
 import { registerMasterRoutes } from "./master";
@@ -16,6 +17,7 @@ import {
   manualEntrySchema,
   monthSchema,
   publishSchema,
+  repairSchema,
   saveRosterSchema,
 } from "./validation";
 
@@ -396,8 +398,13 @@ app.put(
       (entry) => entry.employeeId === employeeId && entry.date === date,
     );
     if (!current) throw new HTTPException(404, { message: "Roster cell not found." });
-    if (current.locked) {
-      throw new HTTPException(409, { message: "This roster cell is locked." });
+    if (
+      current.locked &&
+      (user.role !== "manager" || body.locked !== false)
+    ) {
+      throw new HTTPException(409, {
+        message: "This roster cell is locked. A manager must explicitly unlock it before editing.",
+      });
     }
     const replacement: RosterEntry = {
       ...current,
@@ -408,7 +415,20 @@ app.put(
     const entries = state.entries.map((entry) =>
       entry.employeeId === employeeId && entry.date === date ? replacement : entry,
     );
-    assertApprovedLeaveUnchanged(state.input, entries);
+    if (
+      replacement.status === "work" &&
+      state.input.leaves.some(
+        (leave) =>
+          leave.employeeId === employeeId &&
+          leave.status === "approved" &&
+          leave.startDate <= date &&
+          leave.endDate >= date,
+      )
+    ) {
+      throw new HTTPException(422, {
+        message: "Approved leave cannot be overridden by a manual cell edit.",
+      });
+    }
     const conflicts = validateRoster({ ...state.input, entries });
     const saved = await saveEntries({
       env: c.env,
@@ -509,6 +529,53 @@ app.post(
       throw new HTTPException(409, { message: "Roster changed while publishing. Reload and retry." });
     }
     return c.json({ rosterId: state.rosterId, version: nextVersion, conflicts });
+  },
+);
+
+app.post(
+  "/api/rosters/:month/repair",
+  requireRoles("manager"),
+  zValidator("param", monthParams),
+  zValidator("json", repairSchema),
+  async (c) => {
+    const { month } = c.req.valid("param");
+    const request = c.req.valid("json");
+    assertMonth(month);
+    if (!request.date.startsWith(`${month}-`)) {
+      throw new HTTPException(400, { message: "Repair date must belong to the requested month." });
+    }
+    const state = await loadRosterInput(c.env, month);
+    if (!state.rosterId || state.status === "published") {
+      throw new HTTPException(409, { message: "A draft roster is required before applying a repair." });
+    }
+    if (state.version !== request.version) {
+      throw new HTTPException(409, { message: "Roster version is stale. Reload before applying a repair." });
+    }
+    let repaired;
+    try {
+      repaired = applyBackupFix(state.input, state.entries, request);
+    } catch (error) {
+      if (error instanceof RepairError) {
+        throw new HTTPException(422, { message: error.message });
+      }
+      throw error;
+    }
+    const saved = await saveEntries({
+      env: c.env,
+      rosterId: state.rosterId,
+      month,
+      version: state.version,
+      entries: repaired.entries,
+      actorId: c.get("user").id,
+      action: "roster.backup_applied",
+      before: repaired.diff.before,
+    });
+    return c.json({
+      ...saved,
+      diff: repaired.diff,
+      recommendation: repaired.recommendation,
+      conflicts: repaired.conflicts,
+    });
   },
 );
 

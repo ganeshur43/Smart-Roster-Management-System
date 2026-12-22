@@ -32,7 +32,7 @@ function sampleInput(): RosterInput {
       22: [[23], [24], [23], [24]],
       23: [[25], [26], [27], [25]],
       24: [[28], [29], [28, 29], [29]],
-      25: [[30], [31], [32], [30]],
+      25: [[30], [32], [31], [30]],
     };
     return groups[brand][index];
   };
@@ -72,8 +72,13 @@ function sampleInput(): RosterInput {
           role: "primary",
         });
       }
-      if (brandNumber === 1 && processIndex === 0) {
+      if (brandNumber === 1 && [0, 1, 3].includes(processIndex)) {
         assignments.push({ employeeId: "emp-31", processId: id, role: "backup" });
+      } else if (brandNumber === 1 && processIndex === 2) {
+        assignments.push(
+          { employeeId: "emp-30", processId: id, role: "backup" },
+          { employeeId: "emp-32", processId: id, role: "backup" },
+        );
       } else if (brandNumber > 1 && brandNumber <= 20 && processIndex === 0) {
         const employeeNumber = 20 + ((brandNumber + 8) % 12) + 1;
         assignments.push({

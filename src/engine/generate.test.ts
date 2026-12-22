@@ -329,7 +329,32 @@ describe("deterministic roster engine", () => {
           status: "approved",
         },
       ],
-      entries: [],
+      entries: [
+        {
+          employeeId: "available",
+          date: "2026-05-12",
+          status: "unassigned",
+          processIds: [],
+          locked: false,
+          compOffEarned: false,
+        },
+        {
+          employeeId: "available",
+          date: "2026-05-13",
+          status: "off",
+          processIds: [],
+          locked: false,
+          compOffEarned: false,
+        },
+        {
+          employeeId: "on-leave",
+          date: "2026-05-12",
+          status: "off",
+          processIds: [],
+          locked: false,
+          compOffEarned: false,
+        },
+      ],
     });
     expect(recommendations[0].employeeId).toBe("available");
     expect(recommendations[0].eligible).toBe(true);

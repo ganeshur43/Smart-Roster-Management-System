@@ -116,7 +116,7 @@ for (let brandIndex = 0; brandIndex < 25; brandIndex += 1) {
             ? [[25], [26], [27], [25]]
             : brandNumber === 24
               ? [[28], [29], [28, 29], [29]]
-              : [[30], [31], [32], [30]];
+              : [[30], [32], [31], [30]];
   for (let processIndex = 0; processIndex < processNames.length; processIndex += 1) {
     const brandProcessId = `bp-${String(brandNumber).padStart(2, "0")}-${processIndex + 1}`;
     const calendar =
@@ -147,8 +147,11 @@ for (let brandIndex = 0; brandIndex < 25; brandIndex += 1) {
         "primary",
       ]);
     }
-    if (brandNumber === 1 && processIndex === 0) {
+    if (brandNumber === 1 && [0, 1, 3].includes(processIndex)) {
       assignmentRows.push(["emp-31", brandProcessId, "backup"]);
+    } else if (brandNumber === 1 && processIndex === 2) {
+      assignmentRows.push(["emp-30", brandProcessId, "backup"]);
+      assignmentRows.push(["emp-32", brandProcessId, "backup"]);
     } else if (brandNumber <= 20 && brandNumber > 1 && processIndex === 0) {
       const backupNumber = 20 + ((brandNumber + 8) % 12) + 1;
       assignmentRows.push([

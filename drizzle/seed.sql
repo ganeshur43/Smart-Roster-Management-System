@@ -188,8 +188,12 @@ INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
   ('emp-01', 'bp-01-1', 'primary'),
   ('emp-31', 'bp-01-1', 'backup'),
   ('emp-01', 'bp-01-2', 'primary'),
+  ('emp-31', 'bp-01-2', 'backup'),
   ('emp-01', 'bp-01-3', 'primary'),
+  ('emp-30', 'bp-01-3', 'backup'),
+  ('emp-32', 'bp-01-3', 'backup'),
   ('emp-01', 'bp-01-4', 'primary'),
+  ('emp-31', 'bp-01-4', 'backup'),
   ('emp-02', 'bp-02-1', 'primary'),
   ('emp-31', 'bp-02-1', 'backup'),
   ('emp-02', 'bp-02-2', 'primary'),
@@ -220,13 +224,13 @@ INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
   ('emp-07', 'bp-07-2', 'primary'),
   ('emp-07', 'bp-07-3', 'primary'),
   ('emp-07', 'bp-07-4', 'primary'),
-  ('emp-08', 'bp-08-1', 'primary'),
+  ('emp-08', 'bp-08-1', 'primary');
+
+INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
   ('emp-25', 'bp-08-1', 'backup'),
   ('emp-08', 'bp-08-2', 'primary'),
   ('emp-08', 'bp-08-3', 'primary'),
-  ('emp-08', 'bp-08-4', 'primary');
-
-INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
+  ('emp-08', 'bp-08-4', 'primary'),
   ('emp-09', 'bp-09-1', 'primary'),
   ('emp-26', 'bp-09-1', 'backup'),
   ('emp-09', 'bp-09-2', 'primary'),
@@ -262,13 +266,13 @@ INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
   ('emp-15', 'bp-15-2', 'primary'),
   ('emp-15', 'bp-15-3', 'primary'),
   ('emp-15', 'bp-15-4', 'primary'),
-  ('emp-16', 'bp-16-1', 'primary'),
+  ('emp-16', 'bp-16-1', 'primary');
+
+INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
   ('emp-21', 'bp-16-1', 'backup'),
   ('emp-16', 'bp-16-2', 'primary'),
   ('emp-16', 'bp-16-3', 'primary'),
-  ('emp-16', 'bp-16-4', 'primary');
-
-INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
+  ('emp-16', 'bp-16-4', 'primary'),
   ('emp-17', 'bp-17-1', 'primary'),
   ('emp-22', 'bp-17-1', 'backup'),
   ('emp-17', 'bp-17-2', 'primary'),
@@ -304,14 +308,14 @@ INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
   ('emp-25', 'bp-23-4', 'primary'),
   ('emp-28', 'bp-24-1', 'primary'),
   ('emp-29', 'bp-24-2', 'primary'),
-  ('emp-28', 'bp-24-3', 'primary'),
+  ('emp-28', 'bp-24-3', 'primary');
+
+INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
   ('emp-29', 'bp-24-3', 'primary'),
   ('emp-29', 'bp-24-4', 'primary'),
   ('emp-30', 'bp-25-1', 'primary'),
-  ('emp-31', 'bp-25-2', 'primary');
-
-INSERT INTO assignments (employee_id, brand_process_id, role) VALUES
-  ('emp-32', 'bp-25-3', 'primary'),
+  ('emp-32', 'bp-25-2', 'primary'),
+  ('emp-31', 'bp-25-3', 'primary'),
   ('emp-30', 'bp-25-4', 'primary');
 
 INSERT INTO holidays (date, name) VALUES

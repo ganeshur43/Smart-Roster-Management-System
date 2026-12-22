@@ -1,4 +1,4 @@
-import { overlaps } from "./calendar";
+import { compareText, overlaps, weekKey } from "./calendar";
 import type {
   Assignment,
   BackupRecommendation,
@@ -8,6 +8,33 @@ import type {
   RosterEntry,
 } from "./types";
 
+function workStreakAround(
+  employeeId: string,
+  date: string,
+  entries: RosterEntry[],
+): { before: number; after: number } {
+  const workDates = new Set(
+    entries
+      .filter((entry) => entry.employeeId === employeeId && entry.status === "work")
+      .map((entry) => entry.date),
+  );
+  const before = new Date(`${date}T00:00:00.000Z`);
+  const after = new Date(`${date}T00:00:00.000Z`);
+  let beforeCount = 0;
+  let afterCount = 0;
+  while (true) {
+    before.setUTCDate(before.getUTCDate() - 1);
+    if (!workDates.has(before.toISOString().slice(0, 10))) break;
+    beforeCount += 1;
+  }
+  while (true) {
+    after.setUTCDate(after.getUTCDate() + 1);
+    if (!workDates.has(after.toISOString().slice(0, 10))) break;
+    afterCount += 1;
+  }
+  return { before: beforeCount, after: afterCount };
+}
+
 export function rankBackups(input: {
   date: string;
   process: BrandProcess;
@@ -16,9 +43,11 @@ export function rankBackups(input: {
   assignments: Assignment[];
   leaves: Leave[];
   entries: RosterEntry[];
+  contextEntries?: RosterEntry[];
   sundayWorkCounts?: Record<string, number>;
 }): BackupRecommendation[] {
   const { date, process, employees, assignments, leaves, entries } = input;
+  const allEntries = [...(input.contextEntries ?? []), ...entries];
   return assignments
     .filter(
       (assignment) =>
@@ -36,7 +65,7 @@ export function rankBackups(input: {
           item.startDate <= date &&
           item.endDate >= date,
       );
-      const entry = entries.find(
+      const entry = allEntries.find(
         (item) => item.employeeId === employee.id && item.date === date,
       );
       const alreadyCovers = entry?.processIds.includes(process.id) ?? false;
@@ -55,10 +84,24 @@ export function rankBackups(input: {
         0,
       ) ?? 0;
       const freeCapacity = Math.max(0, employee.dailyCapacity - usedCapacity);
+      if (!employee.active) ruleBreaks.push("Employee is inactive.");
       if (leave) ruleBreaks.push("Approved leave blocks work.");
-      if (entry?.status === "off" || entry?.status === "leave") {
-        ruleBreaks.push("Employee is scheduled off or on leave.");
+      const alternateWeeklyOff = allEntries.find(
+        (item) =>
+          item.employeeId === employee.id &&
+          item.date !== date &&
+          weekKey(item.date) === weekKey(date) &&
+          item.status !== "work",
+      );
+      if (entry?.status === "leave") {
+        ruleBreaks.push("Employee is scheduled on approved or recorded leave.");
+      } else if (entry?.status === "off" && !alternateWeeklyOff) {
+        ruleBreaks.push("Would remove the employee's only weekly off.");
+      } else if (entry?.status === "off" && alternateWeeklyOff) {
+        reasons.push(`Weekly off remains on ${alternateWeeklyOff.date}.`);
       }
+      if (alreadyCovers) ruleBreaks.push("Employee already covers this process.");
+      if (!entry) ruleBreaks.push("No roster cell exists for this employee and date.");
       if (entry?.locked && !alreadyCovers) {
         ruleBreaks.push("Locked roster entry cannot be changed.");
       }
@@ -69,11 +112,19 @@ export function rankBackups(input: {
         overlaps(process.shift, coveredProcess.shift),
       );
       if (collision) ruleBreaks.push("Shift overlaps existing coverage.");
+      const streak = workStreakAround(employee.id, date, allEntries);
+      if (
+        streak.before + 1 + streak.after >
+        employee.maxConsecutiveDays
+      ) {
+        ruleBreaks.push(
+          `Would exceed the ${employee.maxConsecutiveDays}-day consecutive-work limit.`,
+        );
+      }
       if (freeCapacity >= process.workloadUnits && !leave) {
         reasons.push(`Free capacity: ${freeCapacity} workload units.`);
       }
       if (
-        entry?.status !== "off" &&
         entry?.status !== "leave" &&
         !entry?.locked
       ) {
@@ -103,6 +154,6 @@ export function rankBackups(input: {
         Number(b.eligible) - Number(a.eligible) ||
         a.fairnessScore - b.fairnessScore ||
         b.freeCapacity - a.freeCapacity ||
-        a.employeeName.localeCompare(b.employeeName),
+        compareText(a.employeeId, b.employeeId),
     );
 }

@@ -1,4 +1,11 @@
-import { minimumForDate, monthDates, operates, overlaps, weekKey } from "./calendar";
+import {
+  compareText,
+  minimumForDate,
+  monthDates,
+  operates,
+  overlaps,
+  weekKey,
+} from "./calendar";
 import type {
   Assignment,
   BrandProcess,
@@ -215,7 +222,14 @@ export function validateRoster(input: ValidationInput): Conflict[] {
             (entry) =>
               entry.date === date &&
               entry.status === "work" &&
-              entry.processIds.includes(process.id),
+              entry.processIds.includes(process.id) &&
+              !leaves.some(
+                (leave) =>
+                  leave.employeeId === entry.employeeId &&
+                  leave.status === "approved" &&
+                  leave.startDate <= date &&
+                  leave.endDate >= date,
+              ),
           )
           .map((entry) => entry.employeeId),
       );
@@ -243,7 +257,7 @@ export function validateRoster(input: ValidationInput): Conflict[] {
   for (const [employeeId, employeeEntries] of byEmployee) {
     const employee = employeeById.get(employeeId);
     if (!employee) continue;
-    const sorted = [...employeeEntries].sort((a, b) => a.date.localeCompare(b.date));
+    const sorted = [...employeeEntries].sort((a, b) => compareText(a.date, b.date));
     let streak = 0;
     let previousDay: string | null = null;
     const weeks = new Map<string, RosterEntry[]>();

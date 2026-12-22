@@ -33,8 +33,11 @@ import {
   type SessionUser,
 } from "./api";
 import { minimumForDate, monthDates, operates, weekday } from "./engine/calendar";
+import { affectedDatesForLeave } from "./engine/repair";
+import type { RosterDiff } from "./engine/repair";
 import { validateRoster } from "./engine/validate";
 import type {
+  BackupRecommendation,
   BrandProcess,
   Conflict,
   Employee,
@@ -82,6 +85,11 @@ interface Bootstrap extends MasterData {
   month: string;
   roster: { id: string | null; version: number; status: string | null };
   counts: { employees: number; brands: number; openHardConflicts: number };
+}
+interface RepairResponse {
+  diff: RosterDiff;
+  recommendation: BackupRecommendation;
+  conflicts: Conflict[];
 }
 interface MasterEditorProps {
   resource: MasterResource;
@@ -441,6 +449,49 @@ function App() {
     }
   };
 
+  const findBackups = async (date: string, processId: string) => {
+    if (!inputState || !roster) return [];
+    return runEngine<BackupRecommendation[]>({
+      operation: "recommend",
+      input: inputState.input,
+      entries: roster.entries,
+      date,
+      processId,
+    });
+  };
+
+  const applyFix = async (
+    date: string,
+    processId: string,
+    employeeId: string,
+  ): Promise<RepairResponse> => {
+    if (!roster) throw new Error("Load a draft roster before applying a fix.");
+    setBusy("repair");
+    setError(null);
+    try {
+      const result = await apiRequest<RepairResponse>(
+        `/api/rosters/${encodeURIComponent(month)}/repair`,
+        {
+          method: "POST",
+          body: jsonBody({
+            version: roster.version,
+            date,
+            processId,
+            employeeId,
+          }),
+        },
+      );
+      setNotice(`Backup applied on ${date}; only that date was repaired.`);
+      await reload();
+      return result;
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not apply backup fix.");
+      throw requestError;
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const saveMaster = async (
     resource: MasterResource,
     values: Record<string, unknown>,
@@ -453,7 +504,23 @@ function App() {
       method: id ? "PUT" : "POST",
       body: jsonBody({ data: values }),
     });
-    setNotice(`${MASTER_LABELS[resource]} saved.`);
+    if (resource === "leaves") {
+      const affectedDates = affectedDatesForLeave(month, {
+        startDate: text(values["startDate"]),
+        endDate: text(values["endDate"]),
+      });
+      setNotice(
+        `${values["status"] === "approved" ? "Leave approved." : "Leave saved."} ${
+          roster?.rosterId
+            ? `The roster was revalidated for ${affectedDates.length} affected date(s); any gaps remain visible for repair.`
+            : `There is no roster for ${month} to revalidate yet.`
+        }`,
+      );
+    } else if (resource === "brandProcesses") {
+      setNotice("Process rule saved. Roster demand was revalidated against the updated calendar and staffing minimum.");
+    } else {
+      setNotice(`${MASTER_LABELS[resource]} saved.`);
+    }
     await reload();
   };
 
@@ -576,6 +643,8 @@ function App() {
                   onGenerate={generate}
                   onPublish={publish}
                   onEdit={saveManual}
+                  onFindBackups={findBackups}
+                  onApplyFix={applyFix}
                   busy={busy}
                 />
               )}
@@ -906,6 +975,129 @@ function ConflictList({ conflicts }: { conflicts: Conflict[] }) {
   );
 }
 
+function BackupPanel({
+  conflicts,
+  input,
+  recommendations,
+  target,
+  loading,
+  busy,
+  lastDiff,
+  onFind,
+  onApply,
+}: {
+  conflicts: Conflict[];
+  input: RosterInput | null;
+  recommendations: BackupRecommendation[];
+  target: { date: string; processId: string } | null;
+  loading: boolean;
+  busy: boolean;
+  lastDiff: RosterDiff | null;
+  onFind: (date: string, processId: string) => Promise<void>;
+  onApply: (date: string, processId: string, employeeId: string) => Promise<void>;
+}) {
+  const [actionError, setActionError] = useState<string | null>(null);
+  const gaps = conflicts.filter(
+    (conflict) =>
+      conflict.processId !== null &&
+      conflict.reason.includes("distinct employees"),
+  );
+  const describe = (entry: RosterEntry) => {
+    const employee = input?.employees.find((item) => item.id === entry.employeeId);
+    const processNames = entry.processIds
+      .map((id) => input?.processes.find((process) => process.id === id)?.processName)
+      .filter((name): name is string => Boolean(name));
+    return `${employee?.name ?? entry.employeeId}: ${entry.status}${processNames.length ? ` · ${processNames.join(", ")}` : ""}`;
+  };
+  return (
+    <section className="panel backup-panel">
+      <div className="panel-heading">
+        <div><h2>Backup recommendations</h2><p>Recommendations are ranked by eligibility, available capacity, shift fit, and Sunday fairness.</p></div>
+        <span className="status-pill">{gaps.length} coverage gap(s)</span>
+      </div>
+      {actionError && <Notice kind="error">{actionError}</Notice>}
+      {lastDiff && (
+        <div className="diff-card" role="status" aria-live="polite">
+          <div className="diff-title"><CheckCircle2 size={15} /> Backup applied · before / after</div>
+          <div className="diff-columns">
+            <div><strong>Before</strong>{lastDiff.before.map((entry) => <span key={entry.employeeId}>{describe(entry)}</span>)}</div>
+            <div><strong>After</strong>{lastDiff.after.map((entry) => <span key={entry.employeeId}>{describe(entry)}</span>)}</div>
+          </div>
+        </div>
+      )}
+      <div className="gap-list">
+        {gaps.slice(0, 10).map((conflict, index) => {
+          const process = input?.processes.find((item) => item.id === conflict.processId);
+          const isTarget =
+            target?.date === conflict.date && target.processId === conflict.processId;
+          return (
+            <article className="gap-row" key={`${conflict.date}-${conflict.processId}-${index}`}>
+              <div className="gap-main">
+                <strong>{process ? `${process.brandName} · ${process.processName}` : conflict.process}</strong>
+                <span>{conflict.date} · {conflict.reason}</span>
+              </div>
+              <button
+                type="button"
+                className="button small"
+                onClick={() => {
+                  setActionError(null);
+                  void onFind(conflict.date, conflict.processId!).catch((error: unknown) => {
+                    setActionError(error instanceof Error ? error.message : "Could not rank backups.");
+                  });
+                }}
+              >
+                {loading && isTarget ? "Ranking…" : "Find backups"}
+              </button>
+              {isTarget && (
+                <div className="recommendation-list">
+                  {loading ? (
+                    <div className="empty-inline" role="status">Checking capacity, shifts, leave, weekly off, and fairness…</div>
+                  ) : recommendations.length === 0 ? (
+                    <div className="notice error">
+                      <AlertCircle size={15} />
+                      <span>No backup is assigned to this process. Add a primary/backup assignment, then confirm the candidate has free capacity and a non-overlapping shift.</span>
+                    </div>
+                  ) : recommendations.map((recommendation) => (
+                    <div className="recommendation-card" key={recommendation.employeeId}>
+                      <div className="recommendation-heading">
+                        <div>
+                          <strong>{recommendation.employeeName}</strong>
+                          <span>{recommendation.eligible ? "Eligible" : "Not eligible"} · {recommendation.freeCapacity} free workload · Sunday score {recommendation.fairnessScore}</span>
+                        </div>
+                        <span className={`status-pill ${recommendation.eligible ? "ok" : "hard"}`}>
+                          {recommendation.eligible ? "Ready" : "Blocked"}
+                        </span>
+                      </div>
+                      <ul className="reason-list">
+                        {recommendation.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+                        {recommendation.ruleBreaks.map((reason) => <li className="reason-break" key={reason}>{reason}</li>)}
+                      </ul>
+                      <button
+                        type="button"
+                        className="button primary small"
+                        disabled={!recommendation.eligible || busy}
+                        onClick={() => {
+                          setActionError(null);
+                          void onApply(conflict.date, conflict.processId!, recommendation.employeeId).catch((error: unknown) => {
+                            setActionError(error instanceof Error ? error.message : "Could not apply this backup.");
+                          });
+                        }}
+                      >
+                        Apply fix
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </article>
+          );
+        })}
+        {gaps.length > 10 && <p className="helper-text">Showing 10 of {gaps.length} gaps. Resolve the visible high-impact dates, then refresh recommendations.</p>}
+      </div>
+    </section>
+  );
+}
+
 function RosterPage({
   month,
   master,
@@ -917,6 +1109,8 @@ function RosterPage({
   onGenerate,
   onPublish,
   onEdit,
+  onFindBackups,
+  onApplyFix,
   busy,
 }: {
   month: string;
@@ -929,6 +1123,8 @@ function RosterPage({
   onGenerate: () => Promise<void>;
   onPublish: () => Promise<void>;
   onEdit: (employeeId: string, date: string, values: { status: RosterEntry["status"]; processIds: string[]; locked?: boolean }) => Promise<void>;
+  onFindBackups: (date: string, processId: string) => Promise<BackupRecommendation[]>;
+  onApplyFix: (date: string, processId: string, employeeId: string) => Promise<RepairResponse>;
   busy: string | null;
 }) {
   const [view, setView] = useState<RosterView>("company");
@@ -939,6 +1135,10 @@ function RosterPage({
   const [selectedDate, setSelectedDate] = useState(`${month}-01`);
   const [selectedCell, setSelectedCell] = useState<{ employeeId: string; date: string } | null>(null);
   const [showConflicts, setShowConflicts] = useState(true);
+  const [recommendationTarget, setRecommendationTarget] = useState<{ date: string; processId: string } | null>(null);
+  const [recommendations, setRecommendations] = useState<BackupRecommendation[]>([]);
+  const [loadingRecommendations, setLoadingRecommendations] = useState(false);
+  const [lastDiff, setLastDiff] = useState<RosterDiff | null>(null);
   const dates = useMemo(() => monthDates(month), [month]);
   useEffect(() => {
     setSelectedDate(`${month}-01`);
@@ -1116,7 +1316,7 @@ function RosterPage({
                             className={`roster-cell ${status === "work" ? "work" : status === "leave" ? "leave" : status === "off" ? "off" : "gap"} ${entry?.locked ? "locked" : ""}`}
                             aria-label={cellLabel}
                             title={cellLabel}
-                            disabled={!canEditEmployee || entry?.locked}
+                            disabled={!canEditEmployee || (entry?.locked === true && role !== "manager")}
                             onClick={() => setSelectedCell({ employeeId: employee.id, date })}
                           >
                             {entry?.locked && <LockKeyhole size={10} />}
@@ -1156,6 +1356,35 @@ function RosterPage({
           </div>
           <ConflictList conflicts={roster?.conflicts ?? []} />
         </section>
+      )}
+
+      {roster?.conflicts.some((conflict) => conflict.processId && conflict.reason.includes("distinct employees")) && (
+        <BackupPanel
+          conflicts={roster.conflicts}
+          input={input}
+          recommendations={recommendations}
+          target={recommendationTarget}
+          loading={loadingRecommendations}
+          busy={busy === "repair"}
+          lastDiff={lastDiff}
+          onFind={async (date, processId) => {
+            setRecommendationTarget({ date, processId });
+            setRecommendations([]);
+            setLoadingRecommendations(true);
+            try {
+              const results = await onFindBackups(date, processId);
+              setRecommendations(results);
+            } finally {
+              setLoadingRecommendations(false);
+            }
+          }}
+          onApply={async (date, processId, employeeId) => {
+            const result = await onApplyFix(date, processId, employeeId);
+            setLastDiff(result.diff);
+            setRecommendationTarget(null);
+            setRecommendations([]);
+          }}
+        />
       )}
 
       {selectedCell && input && roster && (
@@ -1281,7 +1510,7 @@ function CellEditor({
               {dateConflicts[0] ? ` ${dateConflicts[0].reason}` : " No hard rule is broken."}
             </span>
           </div>
-          <p className="helper-text">Draft gaps can remain visible for repair. Approved leave and locked cells cannot be overridden.</p>
+          <p className="helper-text">Draft gaps can remain visible for repair. Managers must explicitly unlock a locked cell; approved leave can never be overridden.</p>
         </div>
         <div className="modal-footer">
           <button type="button" className="button" onClick={onClose} disabled={saving}>Cancel</button>

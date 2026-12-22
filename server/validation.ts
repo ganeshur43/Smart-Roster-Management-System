@@ -37,6 +37,13 @@ export const publishSchema = z.object({
   overrideReason: z.string().trim().max(2000).optional(),
 });
 
+export const repairSchema = z.object({
+  version: z.number().int().positive(),
+  date: z.string().date(),
+  processId: z.string().min(1).max(80),
+  employeeId: z.string().min(1).max(80),
+});
+
 export function idParamSchema(...keys: string[]) {
   return z.object(
     Object.fromEntries(keys.map((key) => [key, z.string().min(1).max(100)])),

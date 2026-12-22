@@ -7,6 +7,10 @@ import type {
 
 const WEEKDAYS: Weekday[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
+export function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function weekday(date: string): Weekday {
   return WEEKDAYS[new Date(`${date}T00:00:00.000Z`).getUTCDay()];
 }

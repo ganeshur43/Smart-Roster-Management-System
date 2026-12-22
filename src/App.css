@@ -1046,6 +1046,131 @@
   margin-top: 16px;
 }
 
+.backup-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.gap-list,
+.recommendation-list {
+  display: grid;
+  gap: 9px;
+}
+
+.gap-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 11px;
+  border: 1px solid #eee0dc;
+  border-radius: 9px;
+  background: #fffdfc;
+}
+
+.gap-main {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.gap-main strong {
+  color: #394a63;
+  font-size: 11px;
+}
+
+.gap-main span {
+  color: #7d899b;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.recommendation-list {
+  grid-column: 1 / -1;
+}
+
+.recommendation-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #e6eaf1;
+  border-radius: 9px;
+  background: white;
+}
+
+.recommendation-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.recommendation-heading > div {
+  display: grid;
+  gap: 3px;
+}
+
+.recommendation-heading strong {
+  color: #273851;
+  font-size: 12px;
+}
+
+.recommendation-heading span {
+  color: #8390a3;
+  font-size: 10px;
+}
+
+.reason-list {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 17px;
+  color: #68778c;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.reason-list .reason-break {
+  color: #a23c34;
+}
+
+.diff-card {
+  display: grid;
+  gap: 11px;
+  padding: 12px;
+  border: 1px solid #cfe7d8;
+  border-radius: 9px;
+  background: #f5fbf7;
+}
+
+.diff-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #286744;
+  font-size: 11px;
+  font-weight: 720;
+}
+
+.diff-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.diff-columns > div {
+  display: grid;
+  gap: 5px;
+  color: #65768d;
+  font-size: 10px;
+}
+
+.diff-columns strong {
+  color: #41536d;
+  font-size: 10px;
+}
+
 .fieldset {
   min-width: 0;
   margin: 0;
@@ -1221,6 +1346,14 @@
   .coverage-card {
     grid-template-columns: 1fr auto;
     gap: 9px;
+  }
+
+  .gap-row {
+    grid-template-columns: 1fr;
+  }
+
+  .diff-columns {
+    grid-template-columns: 1fr;
   }
 
   .coverage-assignees {

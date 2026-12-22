@@ -10,7 +10,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "smart-roster"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "129538eb-1db4-45b8-a3c5-a226148b707f"
 migrations_dir = "drizzle/migrations"
 
 [vars]

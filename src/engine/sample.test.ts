@@ -62,7 +62,7 @@ function sampleInput(): RosterInput {
           end: processIndex * 240 + 600,
         },
         ...(brandNumber === 25 && processIndex === 3
-          ? { activeFrom: "2027-01-15" }
+          ? { activeFrom: "2027-01-30" }
           : {}),
       });
       for (const employeeNumber of selectedEmployees) {
@@ -121,7 +121,7 @@ describe("32-person sample roster", () => {
       roster.conflicts.some(
         (conflict) =>
           conflict.processId === "bp-25-4" &&
-          conflict.date === "2027-01-15" &&
+          conflict.date === "2027-01-30" &&
           conflict.reason.includes("1 of 2"),
       ),
     ).toBe(true);

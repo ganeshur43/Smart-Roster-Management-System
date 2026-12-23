@@ -164,6 +164,26 @@ Keep the scheduling engine pure and profile its arrays/maps before optimizing. A
 
 Independently verify version-history, audit, and notification screens against the live deployment; deepen real-D1 tests for cross-month rule changes and concurrent clients; measure full-month Worker CPU; and add identity-provider integration before using real employee credentials.
 
+## Honest verification status
+
+| Check | Status | Evidence |
+|---|---|---|
+| Save/persist full January roster | PASS | Live Worker tail recorded `POST /api/rosters/2027-01/save - Ok`; read-only D1 currently shows 992 roster entries and draft version 9. |
+| D1 five-term compound SELECT root cause | PASS | Remote D1 reproduced `too many terms in compound SELECT: SQLITE_ERROR [code: 7500]`; the replacement multi-row `VALUES` writer passed tests and remote EXPLAIN. |
+| Cleanup extra employees | PASS | Read-only D1 has 32 employees and 0 extra test employees; Ivaann and `emp-33`–`emp-48` were removed with child rows/assignments. |
+| Backup depth patch | PASS | Read-only D1 has 1,070 backup assignments across 32 employees; no minimums or calendars were relaxed. |
+| Final coverage/conflict count | PASS — data audit | Final live draft had 123 current conflicts: 119 `missing_coverage` and 4 `approved_leave`. Coverage was observed at 96% after the partial Priya repair. |
+| Exactly two deliberate conflicts | FAIL — data impossibility | The current 32-employee/25-brand model still has 119 real coverage gaps after adding backup depth. No hard rule or minimum was weakened. It is not possible to call all remaining gaps deliberate under this sample without changing the team/assignment model or restoring a larger backup pool. |
+| Publish with no override reason | PASS — live API | Live publish returned 422: `A written manager override reason is required to publish hard conflicts.` |
+| Publish approved-leave override | PASS — live API | Live publish returned 422: `Approved leave cannot be overridden.` |
+| Publish successful with override | NOT TESTED | No publish was committed because 119 real gaps remained and only two deliberate demo conflicts are not established. |
+| Version history/audit/notification after publish | NOT TESTED | Read-only D1 has 0 published versions and 0 notifications; no publish was committed. |
+| Priya live approved leave | PASS | D1 has Priya leave `emp-01`, 2027-01-12 through 2027-01-14, status `approved`. |
+| Priya live repair | PARTIAL PASS | Three live repairs succeeded (Support 1/12 by emp-26, NDR 1/12 and 1/13 by emp-23). Nine other Brand 1 repair attempts had no eligible backup on those dates. |
+| Pod-lead publish/edit restrictions | PARTIAL PASS | Unit tests cover 403 publish and pod scope; not independently retested on this final live draft. |
+| Mobile, refresh, console, concurrent tabs | NOT TESTED independently | Prior live mobile/refresh evidence was reported by the manager, but this final data mutation state needs a fresh browser pass. |
+| Worker 10 ms CPU limit | NOT TESTED | No Cloudflare CPU metrics were collected for the final 992-entry save/publish path. |
+
 ## Limitations and honest status
 
 - Live deployment and production D1 exist. The manager reported site access, login/wrong-password behavior, views/manual editing, Priya leave/backup/publish, and narrow mobile width as passing. I then repeated January generation/save using the already-authenticated manager browser session: the save API returned successfully, the UI reported draft generated, and the app reloaded with coverage data.

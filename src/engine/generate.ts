@@ -38,31 +38,19 @@ function canCover(
   entry: RosterEntry,
   input: RosterInput,
   processById: Map<string, BrandProcess>,
-  entryMap: Map<string, RosterEntry>,
+  streakBefore: Map<string, number>,
 ): boolean {
   if (!employee.active || isOnApprovedLeave(employee.id, date, input)) return false;
   if (entry.locked && !entry.processIds.includes(process.id)) return false;
-  if (entry.status === "off" || entry.status === "leave") return false;
+  if (entry.status === "leave") return false;
+  if (entry.status === "off") return false;
   const existingProcesses = entry.processIds
     .map((id) => processById.get(id))
     .filter((item): item is BrandProcess => item !== undefined);
   if (existingProcesses.some((item) => overlaps(item.shift, process.shift))) return false;
   const workload = existingProcesses.reduce((sum, item) => sum + item.workloadUnits, 0);
   if (workload + process.workloadUnits > employee.dailyCapacity) return false;
-  let streak = 0;
-  let cursor = new Date(`${date}T00:00:00.000Z`);
-  while (true) {
-    cursor.setUTCDate(cursor.getUTCDate() - 1);
-    const previousDate = cursor.toISOString().slice(0, 10);
-    const previousEntry =
-      entryMap.get(`${employee.id}|${previousDate}`) ??
-      input.contextEntries?.find(
-        (item) => item.employeeId === employee.id && item.date === previousDate,
-      );
-    if (previousEntry?.status !== "work") break;
-    streak += 1;
-  }
-  return streak < employee.maxConsecutiveDays;
+  return (streakBefore.get(`${employee.id}|${date}`) ?? 0) < employee.maxConsecutiveDays;
 }
 
 function weekOffs(input: RosterInput, dates: string[]): Map<string, Set<string>> {
@@ -295,6 +283,26 @@ export function generateRoster(input: RosterInput): RosterResult {
     }
   }
 
+  const streakBefore = new Map<string, number>();
+  for (const employee of employees) {
+    for (const date of dates) {
+      let streak = 0;
+      const cursor = new Date(`${date}T00:00:00.000Z`);
+      while (true) {
+        cursor.setUTCDate(cursor.getUTCDate() - 1);
+        const previousDate = cursor.toISOString().slice(0, 10);
+        const previousEntry =
+          entryMap.get(`${employee.id}|${previousDate}`) ??
+          input.contextEntries?.find(
+            (item) => item.employeeId === employee.id && item.date === previousDate,
+          );
+        if (previousEntry?.status !== "work") break;
+        streak += 1;
+      }
+      streakBefore.set(`${employee.id}|${date}`, streak);
+    }
+  }
+
   const sundayWorkCount = new Map<string, number>();
   for (const date of dates) {
     for (const process of dayProcesses.get(date) ?? []) {
@@ -343,7 +351,7 @@ export function generateRoster(input: RosterInput): RosterResult {
             entry,
             input,
             processById,
-            entryMap,
+            streakBefore,
           )
         ) {
           continue;
@@ -372,10 +380,11 @@ export function generateRoster(input: RosterInput): RosterResult {
     }
   }
 
-  const holidayDates = new Set(input.holidays.map((holiday) => holiday.date));
-  const entries = [...entryMap.values()].sort(
+  const initialEntries = [...entryMap.values()].sort(
     (a, b) => compareText(a.date, b.date) || compareText(a.employeeId, b.employeeId),
   );
+  const entries = initialEntries;
+  const holidayDates = new Set(input.holidays.map((holiday) => holiday.date));
   for (const entry of entries) {
     entry.compOffEarned = holidayDates.has(entry.date) && entry.status === "work";
   }

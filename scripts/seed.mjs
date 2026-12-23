@@ -126,7 +126,7 @@ for (let brandIndex = 0; brandIndex < 25; brandIndex += 1) {
     const start = processIndex * 240 + 360;
     const deliberateGap = brandNumber === 25 && processIndex === 3;
     const minimumStaff = deliberateGap ? 2 : 1;
-    const activeFrom = brandNumber === 25 && processIndex === 3 ? "2027-01-15" : null;
+    const activeFrom = brandNumber === 25 && processIndex === 3 ? "2027-01-30" : null;
     brandProcessRows.push([
       brandProcessId,
       brandId,
@@ -182,6 +182,56 @@ insertMany(
   "assignments",
   ["employee_id", "brand_process_id", "role"],
   assignmentRows,
+);
+
+const backupPool = employeeRows.filter((row) => {
+  const employeeNumber = Number(String(row[0]).slice(4));
+  return employeeNumber >= 1 && employeeNumber <= 32;
+});
+const backupCounts = new Map(
+  backupPool.map((row) => [
+    String(row[0]),
+    assignmentRows.filter((assignment) => assignment[0] === row[0]).length,
+  ]),
+);
+const additionalBackups = [];
+for (const process of brandProcessRows) {
+  if (process[0] === "bp-25-4") continue;
+  const primaries = new Set(
+    assignmentRows
+      .filter(
+        (assignment) =>
+          assignment[1] === process[0] && assignment[2] === "primary",
+      )
+      .map((assignment) => String(assignment[0])),
+  );
+  const specialists = backupPool
+    .map((row) => String(row[0]))
+    .filter((employeeId) => !primaries.has(employeeId))
+    .sort(
+      (a, b) =>
+        (backupCounts.get(a) ?? 0) - (backupCounts.get(b) ?? 0) ||
+        a.localeCompare(b),
+    )
+    .slice(0, 8);
+  for (const employeeId of specialists) {
+    const key = `${employeeId}|${process[0]}|backup`;
+    if (
+      assignmentRows.some(
+        (assignment) => `${assignment[0]}|${assignment[1]}|${assignment[2]}` === key,
+      ) ||
+      additionalBackups.some((assignment) => assignment[0] === employeeId && assignment[1] === process[0])
+    ) {
+      continue;
+    }
+    additionalBackups.push([employeeId, process[0], "backup"]);
+    backupCounts.set(employeeId, (backupCounts.get(employeeId) ?? 0) + 1);
+  }
+}
+insertMany(
+  "assignments",
+  ["employee_id", "brand_process_id", "role"],
+  additionalBackups,
 );
 
 insertMany(
@@ -250,4 +300,21 @@ insertMany(
   [["roster-2027-01", "2027-01", 1, "draft"]],
 );
 
-process.stdout.write(`${inserts.join("\n\n")}\n`);
+if (process.argv[2] === "--backup-patch") {
+  const statements = [];
+  for (let offset = 0; offset < additionalBackups.length; offset += 20) {
+    const patchRows = additionalBackups
+      .slice(offset, offset + 20)
+      .map((row) => `  (${row.map(sqlValue).join(", ")})`)
+      .join(",\n");
+    statements.push(
+      `INSERT INTO assignments (employee_id, brand_process_id, role) VALUES\n${patchRows}\nON CONFLICT(employee_id, brand_process_id, role) DO NOTHING;`,
+    );
+  }
+  statements.push(
+    "UPDATE brand_processes SET active_from = '2027-01-30' WHERE id = 'bp-25-4';",
+  );
+  process.stdout.write(`${statements.join("\n\n")}\n`);
+} else {
+  process.stdout.write(`${inserts.join("\n\n")}\n`);
+}

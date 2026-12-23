@@ -126,6 +126,10 @@ npx drizzle-kit check
 
 Test coverage includes single-owner leave with/without backups, a three-person team with one absent, holiday calendars, over-capacity backups, locked entries, month boundaries, backup repair/diff, publish override policy, CSV escaping, and a 32-person generation runtime check.
 
+### D1 batch statement shape
+
+D1 allows at most five `SELECT` terms in a compound statement. The roster writer therefore uses bounded multi-row `VALUES` sources, not a `UNION ALL SELECT` per row. Entry chunks use 12 rows (87 bound parameters including the write guard); process-coverage chunks use 40 rows (83 bound parameters). Each insert is guarded by the exact draft version and unique write nonce, so a stale writer inserts no rows. Do not change these chunks without checking D1's 100-parameter and SQL-statement-size limits.
+
 ## Assessment questions
 
 ### 1. How are employees, brands, processes, pods, and relationships modelled?
@@ -162,9 +166,10 @@ Independently verify version-history, audit, and notification screens against th
 
 ## Limitations and honest status
 
-- Live deployment and production D1 exist; deployment was confirmed through Wrangler and read-only D1 counts. The manager reported site open, login/wrong-password behavior, generation/persistence, views/manual editing, Priya leave/backup/publish, and narrow mobile width as passing.
+- Live deployment and production D1 exist; deployment and D1 connectivity were confirmed through Wrangler. The manager reported site access, login/wrong-password behavior, generation/persistence, views/manual editing, Priya leave/backup/publish, and narrow mobile width as passing, but later reported that generate/save or publish did not persist.
+- Root cause found and fixed: roster writes emitted one `UNION ALL SELECT` term per row, exceeding D1's five-term compound-SELECT limit. A read-only query reproduced the exact remote error (`too many terms in compound SELECT: SQLITE_ERROR [code: 7500]`). Every prior save batch rolled back, leaving the seeded draft empty. The writer now emits guarded multi-row `VALUES` inserts; regression tests cover entry and process chunks and D1's bind/compound-query limits. A full-month 992-entry write simulation on fresh SQLite passed with 87 maximum bound parameters per statement and no FK errors. The fix is deployed, but a new end-to-end live save and its resulting remote row count still require confirmation after a fresh manager generation.
 - The integrated browser had a TLS handshake error in this environment; the manager later reported the site opens. Pod-lead cross-pod API restrictions, non-leave override enforcement through a live request, one-of-three absence, no-backup guidance, mid-month rule editing, two-tab conflict behavior, notification receipt, console errors, refresh on every inner route, and the full-month remote D1/Worker limits are **NOT TESTED independently** here.
 - Local Wrangler D1 failed on Windows with `spawn UNKNOWN`; the remote D1 works through Wrangler. Oxlint's Windows native binding was blocked by Application Control. Security settings were not changed.
 - CSV import and comparing roster plans are intentionally omitted. Version history/audit and basic in-app notification viewing are implemented but still require independent live browser verification.
-- Worker CPU under the free-tier 10 ms limit has not been measured on live D1 for the full-month save/publish path. Verify with a representative production-like month and Wrangler/Cloudflare request metrics before relying on a strict CPU budget.
+- Worker CPU under the free-tier 10 ms limit has not been measured on live D1 for the full-month save/publish path. The row-write SQL limit failure is fixed, but verify a representative production-like month and Wrangler/Cloudflare request metrics before relying on a strict CPU budget.
 - Demo users share role-level passwords configured in Wrangler secrets. This is intentionally a small hiring-demo authentication design, not a production identity provider or password-hashing flow. Rotate secrets and use individual credentials before real operational use.

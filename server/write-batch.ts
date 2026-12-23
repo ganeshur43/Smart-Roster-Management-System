@@ -17,20 +17,24 @@ export function buildGuardedInsert(input: {
 }): GuardedInsert | null {
   if (input.rows.length === 0) return null;
   const rowValues = input.rows
-    .map(() => `SELECT ${input.columns.map(() => "?").join(", ")} FROM guard`)
-    .join(" UNION ALL ");
+    .map(() => `(${input.columns.map(() => "?").join(", ")})`)
+    .join(", ");
+  const selectedColumns = input.columns
+    .map((_, index) => `column${index + 1}`)
+    .join(", ");
   return {
-    sql: `WITH guard AS (
-      SELECT 1 FROM rosters
-      WHERE id = ? AND version = ? AND status = 'draft' AND updated_at = ?
-    )
-    INSERT INTO ${input.table} (${input.columns.join(", ")})
-    ${rowValues}`,
+    sql: `INSERT INTO ${input.table} (${input.columns.join(", ")})
+      SELECT ${selectedColumns}
+      FROM (VALUES ${rowValues})
+      WHERE EXISTS (
+        SELECT 1 FROM rosters
+        WHERE id = ? AND version = ? AND status = 'draft' AND updated_at = ?
+      )`,
     values: [
+      ...input.rows.flat(),
       input.guard.rosterId,
       input.guard.version,
       input.guard.nonce,
-      ...input.rows.flat(),
     ],
   };
 }

@@ -6,12 +6,10 @@ RosterHQ plans staffing for D2C brand operations: Customer Support, Abandoned Ca
 
 ## Demo access
 
-| Role | Username | Password |
-|---|---|---|
-| Manager | `manager` | Set privately as the `MANAGER_PASSWORD` Wrangler secret |
-| Pod lead | `lead-pod-01` | Set privately as the `POD_LEAD_PASSWORD` Wrangler secret |
+- Manager username: `manager`
+- Pod lead usernames: `lead-pod-01` through `lead-pod-04`
 
-Other seeded pod lead usernames are `lead-pod-02`, `lead-pod-03`, and `lead-pod-04`. Passwords are configured in Wrangler and are deliberately not included in this repository. Do not send secrets in chat, issues, or commits.
+Credentials are private Wrangler secrets. This repository does not contain passwords. Do not share secret values in chat, issues, screenshots, or commits.
 
 ## Stack and architecture
 
@@ -162,34 +160,33 @@ Keep the scheduling engine pure and profile its arrays/maps before optimizing. A
 
 ### 8. What would you improve with one more week?
 
-Independently verify version-history, audit, and notification screens against the live deployment; deepen real-D1 tests for cross-month rule changes and concurrent clients; measure full-month Worker CPU; and add identity-provider integration before using real employee credentials.
+First solve the sample capacity feasibility and reduce the observed hard conflict count without weakening rules. Then complete a live Priya leave-repair/publish cycle, verify role restrictions and D1 version notifications, profile full-month Worker CPU, and add individual identity-provider integration.
 
 ## Honest verification status
 
 | Check | Status | Evidence |
 |---|---|---|
-| Save/persist full January roster | PASS | Live Worker tail recorded `POST /api/rosters/2027-01/save - Ok`; read-only D1 currently shows 992 roster entries and draft version 9. |
-| D1 five-term compound SELECT root cause | PASS | Remote D1 reproduced `too many terms in compound SELECT: SQLITE_ERROR [code: 7500]`; the replacement multi-row `VALUES` writer passed tests and remote EXPLAIN. |
-| Cleanup extra employees | PASS | Read-only D1 has 32 employees and 0 extra test employees; Ivaann and `emp-33`–`emp-48` were removed with child rows/assignments. |
-| Backup depth patch | PASS | Read-only D1 has 1,070 backup assignments across 32 employees; no minimums or calendars were relaxed. |
-| Final coverage/conflict count | PASS — data audit | Final live draft had 123 current conflicts: 119 `missing_coverage` and 4 `approved_leave`. Coverage was observed at 96% after the partial Priya repair. |
-| Exactly two deliberate conflicts | FAIL — data impossibility | The current 32-employee/25-brand model still has 119 real coverage gaps after adding backup depth. No hard rule or minimum was weakened. It is not possible to call all remaining gaps deliberate under this sample without changing the team/assignment model or restoring a larger backup pool. |
-| Publish with no override reason | PASS — live API | Live publish returned 422: `A written manager override reason is required to publish hard conflicts.` |
-| Publish approved-leave override | PASS — live API | Live publish returned 422: `Approved leave cannot be overridden.` |
-| Publish successful with override | NOT TESTED | No publish was committed because 119 real gaps remained and only two deliberate demo conflicts are not established. |
-| Version history/audit/notification after publish | NOT TESTED | Read-only D1 has 0 published versions and 0 notifications; no publish was committed. |
-| Priya live approved leave | PASS | D1 has Priya leave `emp-01`, 2027-01-12 through 2027-01-14, status `approved`. |
-| Priya live repair | PARTIAL PASS | Three live repairs succeeded (Support 1/12 by emp-26, NDR 1/12 and 1/13 by emp-23). Nine other Brand 1 repair attempts had no eligible backup on those dates. |
-| Pod-lead publish/edit restrictions | PARTIAL PASS | Unit tests cover 403 publish and pod scope; not independently retested on this final live draft. |
-| Mobile, refresh, console, concurrent tabs | NOT TESTED independently | Prior live mobile/refresh evidence was reported by the manager, but this final data mutation state needs a fresh browser pass. |
-| Worker 10 ms CPU limit | NOT TESTED | No Cloudflare CPU metrics were collected for the final 992-entry save/publish path. |
+| Redesigned January sample shape | PASS | Reset seed defines 32 employees, 25 brands, 51 brand-processes, 52 primary and 152 backup assignments, and four relief employees with no primary assignments. |
+| Capacity pre-check | PASS | On each of the two eight-hour shifts, primary eligible daily workload capacity is greater than its January process demand; this is a coarse upper-bound check, not a proof of feasible coverage after days-off constraints. |
+| Target: exactly two hard conflicts | FAIL | Two real-engine runs on January 2027 produced 610 `missing_coverage` hard conflicts in the final measured fixture, not two. The two-attempt limit was reached; no further schedule tuning was done. |
+| Generation runtime | PASS | Measured real-engine fixture completes below five seconds. |
+| Priya three-day leave repair simulation | PASS (local fixture) | Vitest simulates Priya's approved 3-day leave and applies eligible assigned backups; live D1 leave remains pending and was not changed. |
+| Reset-and-seed SQL | PASS | `drizzle/reset-seed.sql` applies ordered deletes and bounded inserts (at most 90 bound values per generated insert); locally checked against the migration with SQLite foreign-key/integrity checks. |
+| Remote reset/seed | PASS | One `drizzle/reset-seed.sql` execution; read-only D1 confirms 32 employees, 25 brands, 51 brand-processes, 204 assignments, 152 backups, Priya leave pending, and 4 locked demo cells. No second seed run. |
+| Publish with missing override reason | NOT TESTED on reset data | Earlier live API returned 422 requiring a written reason; no successful publish is claimed for this reset fixture. |
+| Approved-leave override | PASS (policy test) | Automated test confirms approved leave cannot be overridden; live request not repeated on the reset dataset. |
+| Successful publish/history/notification | NOT TESTED | The sample failed coverage feasibility; publishing was not attempted/committed. |
+| Version history/audit/notification UI | NOT TESTED | No publish event exists in the reset database. |
+| Pod-lead live cross-pod restrictions | NOT TESTED | Authorization has unit coverage, but no final live direct API probe. |
+| Mobile, refresh, console, concurrency | NOT TESTED | No final browser verification after the reset. |
+| Worker 10 ms CPU limit | NOT TESTED | No Cloudflare invocation CPU metrics were collected. |
+| Secret scan | PASS | No passwords or secret values are included in the repository. |
 
 ## Limitations and honest status
 
-- Live deployment and production D1 exist. The manager reported site access, login/wrong-password behavior, views/manual editing, Priya leave/backup/publish, and narrow mobile width as passing. I then repeated January generation/save using the already-authenticated manager browser session: the save API returned successfully, the UI reported draft generated, and the app reloaded with coverage data.
-- Root cause found and fixed: roster writes emitted one `UNION ALL SELECT` term per row, exceeding D1's five-term compound-SELECT limit. A read-only query reproduced the exact remote error (`too many terms in compound SELECT: SQLITE_ERROR [code: 7500]`). Every prior save batch rolled back, leaving the seeded draft empty. The writer now emits guarded multi-row `VALUES` inserts; regression tests cover entry and process chunks and D1's bind/compound-query limits. A full-month 992-entry write simulation on fresh SQLite passed with 87 maximum bound parameters per statement and no FK errors. Live D1 now contains 1,023 roster entries for January 2027, version 2, draft, plus 781 coverage links and an audit record. The seed was not rerun.
-- The integrated browser had intermittent TLS/connection errors, but the authenticated generation/save and reload succeeded after deployment. Pod-lead cross-pod API restrictions, non-leave override enforcement through a live request, one-of-three absence, no-backup guidance, mid-month rule editing, two-tab conflict behavior, notification receipt, console errors across every route, and Worker CPU under the free-tier 10 ms limit are **NOT TESTED independently** here. Full-month D1 save is **PASS**; publish has not been exercised on this new saved version.
+- The prior D1 persistence defect was fixed: roster writes used a compound `UNION ALL SELECT` beyond D1's five-term limit. The current writer uses guarded, bounded multi-row `VALUES` inserts.
+- The redesigned sample still has 610 hard coverage gaps in the observed local engine run (608 beyond the two deliberately locked Brand 25 / Retention dates). This is a genuine fixture/coverage feasibility failure; no hard constraint or minimum was weakened and no successful publish is claimed.
 - Local Wrangler D1 failed on Windows with `spawn UNKNOWN`; the remote D1 works through Wrangler. Oxlint's Windows native binding was blocked by Application Control. Security settings were not changed.
-- CSV import and comparing roster plans are intentionally omitted. Version history/audit and basic in-app notification viewing are implemented but still require independent live browser verification.
+- CSV import and comparing roster plans are intentionally omitted. Version history/audit and notification UI remain implemented but unverified against a published roster in the reset database.
 - Worker CPU under the free-tier 10 ms limit has not been measured from Cloudflare invocation metrics for the full-month save/publish path. The D1 row-write SQL limit failure is fixed and the full-month save persisted; verify CPU with Cloudflare request metrics before relying on a strict CPU budget.
-- Demo users share role-level passwords configured in Wrangler secrets. This is intentionally a small hiring-demo authentication design, not a production identity provider or password-hashing flow. Rotate secrets and use individual credentials before real operational use.
+- Demo users share role-level credentials held in Wrangler secrets. This is intentionally a hiring-demo authentication design, not a production identity provider. Use individual identities before real operational use.

@@ -284,25 +284,27 @@ export function generateRoster(input: RosterInput): RosterResult {
   }
 
   const streakBefore = new Map<string, number>();
-  const runningStreak = new Map<string, number>();
   for (const employee of employees) {
-    let streak = 0;
-    const contextDates = (input.contextEntries ?? [])
-      .filter((entry) => entry.employeeId === employee.id)
-      .sort((a, b) => compareText(a.date, b.date));
-    for (const entry of contextDates) {
-      streak = entry.status === "work" ? streak + 1 : 0;
+    for (const date of dates) {
+      let streak = 0;
+      const cursor = new Date(`${date}T00:00:00.000Z`);
+      while (true) {
+        cursor.setUTCDate(cursor.getUTCDate() - 1);
+        const previousDate = cursor.toISOString().slice(0, 10);
+        const previousEntry =
+          entryMap.get(`${employee.id}|${previousDate}`) ??
+          input.contextEntries?.find(
+            (item) => item.employeeId === employee.id && item.date === previousDate,
+          );
+        if (previousEntry?.status !== "work") break;
+        streak += 1;
+      }
+      streakBefore.set(`${employee.id}|${date}`, streak);
     }
-    runningStreak.set(employee.id, streak);
   }
+
   const sundayWorkCount = new Map<string, number>();
   for (const date of dates) {
-    for (const employee of employees) {
-      streakBefore.set(
-        `${employee.id}|${date}`,
-        runningStreak.get(employee.id) ?? 0,
-      );
-    }
     for (const process of dayProcesses.get(date) ?? []) {
       const required = minimumForDate(process, date);
       const current = new Set(
@@ -366,13 +368,6 @@ export function generateRoster(input: RosterInput): RosterResult {
             (sundayWorkCount.get(candidate.employee.id) ?? 0) + 1,
           );
         }
-      }
-      for (const employee of employees) {
-        const entry = entryMap.get(keyOf(employee.id, date));
-        runningStreak.set(
-          employee.id,
-          entry?.status === "work" ? (runningStreak.get(employee.id) ?? 0) + 1 : 0,
-        );
       }
     }
   }

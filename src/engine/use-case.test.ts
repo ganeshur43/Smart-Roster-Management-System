@@ -60,10 +60,10 @@ const processes: BrandProcess[] = [
 }));
 
 const backups: Record<string, string[]> = {
-  support: ["backup-a", "backup-b", "backup-c"],
-  cart: ["backup-a", "backup-b", "backup-c"],
+  support: ["backup-a"],
+  cart: ["backup-a"],
   retention: ["backup-b", "backup-c"],
-  ndr: ["backup-a", "backup-b", "backup-c"],
+  ndr: ["backup-a"],
 };
 
 function baseInput(): RosterInput {
@@ -107,28 +107,9 @@ describe("Priya single-owner leave workflow", () => {
       leaves: pendingInput.leaves.map((leave) => ({ ...leave, status: "approved" })),
     };
     let entries = beforeApproval;
-    let repairsApplied = 0;
 
     for (const date of ["2027-01-12", "2027-01-13", "2027-01-14"]) {
       for (const process of processes) {
-        const alreadyCovered = new Set(
-          entries
-            .filter(
-              (entry) =>
-                entry.date === date &&
-                entry.status === "work" &&
-                entry.processIds.includes(process.id) &&
-                !approvedInput.leaves.some(
-                  (leave) =>
-                    leave.employeeId === entry.employeeId &&
-                    leave.status === "approved" &&
-                    leave.startDate <= date &&
-                    leave.endDate >= date,
-                ),
-            )
-            .map((entry) => entry.employeeId),
-        );
-        if (alreadyCovered.size >= process.minimumStaff) continue;
         const recommendation = recommendBackups(
           approvedInput,
           entries,
@@ -145,16 +126,13 @@ describe("Priya single-owner leave workflow", () => {
           employeeId: recommendation.employeeId,
         });
         entries = result.entries;
-        repairsApplied += 1;
         expect(
           entries.filter((entry) => entry.date !== date),
         ).toEqual(previous.filter((entry) => entry.date !== date));
       }
-      const ownerEntry = entries.find(
-        (entry) => entry.employeeId === "priya" && entry.date === date,
-      );
-      expect(ownerEntry?.status).not.toBe("work");
-      expect(ownerEntry?.processIds).toEqual([]);
+      expect(
+        entries.find((entry) => entry.employeeId === "priya" && entry.date === date),
+      ).toMatchObject({ status: "leave", processIds: [] });
       for (const process of processes) {
         expect(
           entries.some(
@@ -167,6 +145,5 @@ describe("Priya single-owner leave workflow", () => {
         ).toBe(true);
       }
     }
-    expect(repairsApplied).toBeGreaterThan(0);
   });
 });
